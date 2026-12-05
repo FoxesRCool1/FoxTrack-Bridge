@@ -22,7 +22,7 @@ func withShareConfig(t *testing.T) {
 	configMutex.Lock()
 	saved := configStore
 	configStore = &config.Config{Printers: []config.Printer{
-		{ID: "p1", Name: "Monsieur", IP: "192.168.87.22", LANCode: "81f1aafd"},
+		{ID: "p1", Name: "Test Printer A", IP: "192.0.2.22", LANCode: "12345678"},
 	}}
 	configMutex.Unlock()
 	t.Cleanup(func() {
@@ -62,7 +62,7 @@ func TestShareLinks_CreateViewRevoke(t *testing.T) {
 	if stored.Hash == tok || stored.Hash != sha256Hex(tok) {
 		t.Fatalf("token must be stored hashed only")
 	}
-	if stored.Name != "Monsieur" {
+	if stored.Name != "Test Printer A" {
 		t.Fatalf("default name = %q", stored.Name)
 	}
 
@@ -79,7 +79,7 @@ func TestShareLinks_CreateViewRevoke(t *testing.T) {
 		t.Fatalf("status: %d", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, leak := range []string{"192.168", "81f1aafd", "lan_code", "\"ip\""} {
+	for _, leak := range []string{"192.0.2", "12345678", "lan_code", "\"ip\""} {
 		if strings.Contains(body, leak) {
 			t.Fatalf("status leaks %q: %s", leak, body)
 		}
@@ -150,8 +150,8 @@ func TestShareLinks_PublicPathOnlyForShare(t *testing.T) {
 
 func TestShareStatus_HidesFileName(t *testing.T) {
 	withShareConfig(t)
-	mqttpkg.UpdatePrinterState("Monsieur", mqttpkg.TelemetryData{Status: "printing", FileName: "secret-part.3mf"})
-	b, _ := json.Marshal(shareStatusFor(config.ShareLink{Name: "x"}, config.Printer{ID: "p1", Name: "Monsieur"}))
+	mqttpkg.UpdatePrinterState("Test Printer A", mqttpkg.TelemetryData{Status: "printing", FileName: "secret-part.3mf"})
+	b, _ := json.Marshal(shareStatusFor(config.ShareLink{Name: "x"}, config.Printer{ID: "p1", Name: "Test Printer A"}))
 	if strings.Contains(string(b), "file_name") || strings.Contains(string(b), "secret-part") {
 		t.Fatalf("status leaks the file name: %s", b)
 	}

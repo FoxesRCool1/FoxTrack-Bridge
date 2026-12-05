@@ -41,7 +41,7 @@ func TestPlugCommand_BambuCloudPrinter(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	const name, serial = "Madame-cloud-plug-test", "01P00CLOUDPLUG"
+	const name, serial = "Test Printer D-cloud-plug-test", "01P00CLOUDPLUG"
 	printers := []config.Printer{{
 		ID: "p-cloud", Name: name, Serial: serial, Connection: "cloud",
 		Plug: &config.Plug{Kind: "shelly", Address: strings.TrimPrefix(srv.URL, "http://")},

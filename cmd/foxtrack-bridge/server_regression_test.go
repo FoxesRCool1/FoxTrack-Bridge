@@ -301,7 +301,7 @@ func TestPatchCameraHidden_RejectsUnknownPrinterAndMissingField(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	handlePrinterByName(rec, httptest.NewRequest(http.MethodPatch, "/api/printers/Monsieur",
+	handlePrinterByName(rec, httptest.NewRequest(http.MethodPatch, "/api/printers/Test%20Printer%20A",
 		strings.NewReader(`{}`)))
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("missing field: status = %d, want 400", rec.Code)

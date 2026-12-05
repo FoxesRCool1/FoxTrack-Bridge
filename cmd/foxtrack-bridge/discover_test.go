@@ -308,10 +308,10 @@ func TestBambuCertSerial(t *testing.T) {
 	cert := func(issuerOrg, cn string) *x509.Certificate {
 		return &x509.Certificate{Issuer: pkix.Name{Organization: []string{issuerOrg}}, Subject: pkix.Name{CommonName: cn}}
 	}
-	if s, ok := bambuCertSerial(cert("BBL Technologies Co., Ltd", "01P00C580801716")); !ok || s != "01P00C580801716" || bambuSerialModel(s) != "P1S" {
+	if s, ok := bambuCertSerial(cert("BBL Technologies Co., Ltd", "01P00TEST0000A1")); !ok || s != "01P00TEST0000A1" || bambuSerialModel(s) != "P1S" {
 		t.Errorf("Bambu cert: got %q, %v", s, ok)
 	}
-	if s, ok := bambuCertSerial(cert("Mosquitto", "01P00C580801716")); ok {
+	if s, ok := bambuCertSerial(cert("Mosquitto", "01P00TEST0000A1")); ok {
 		t.Errorf("accepted a non-Bambu broker: %q", s)
 	}
 }

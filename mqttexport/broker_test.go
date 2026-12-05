@@ -187,7 +187,7 @@ func TestExporterEndToEnd(t *testing.T) {
 	ex := New(Host{
 		Printers: func() []config.Printer { return []config.Printer{bambu} },
 		States: func() map[string]*mqttpkg.TelemetryData {
-			return map[string]*mqttpkg.TelemetryData{"Monsieur": {Status: "printing", Progress: 7, PrinterModel: "P1S"}}
+			return map[string]*mqttpkg.TelemetryData{"Test Printer A": {Status: "printing", Progress: 7, PrinterModel: "P1S"}}
 		},
 		Control: func(name, command string) error {
 			mu.Lock()
@@ -222,7 +222,7 @@ func TestExporterEndToEnd(t *testing.T) {
 	waitFor(t, "the pause command", func() bool { mu.Lock(); defer mu.Unlock(); return len(ran) > 0 })
 	time.Sleep(100 * time.Millisecond)
 	mu.Lock()
-	if len(ran) != 1 || ran[0] != "Monsieur pause" {
+	if len(ran) != 1 || ran[0] != "Test Printer A pause" {
 		t.Errorf("ran %v, want only the live pause", ran)
 	}
 	mu.Unlock()
@@ -233,9 +233,9 @@ func TestExporterEndToEnd(t *testing.T) {
 	waitFor(t, "the stale config to be cleared", func() bool { return b.has(stale, "", true) })
 
 	// Events are published, not retained.
-	ex.OnEvent(events.Event{Kind: events.PrintFinished, PrinterID: "p1", Printer: "Monsieur", Progress: 100, Time: time.Unix(0, 0)})
+	ex.OnEvent(events.Event{Kind: events.PrintFinished, PrinterID: "p1", Printer: "Test Printer A", Progress: 100, Time: time.Unix(0, 0)})
 	waitFor(t, "the event", func() bool {
-		return b.has("foxtrack_bridge/p1/event", `{"event":"print_finished","time":"1970-01-01T00:00:00Z","printer":"Monsieur","progress":100}`, false)
+		return b.has("foxtrack_bridge/p1/event", `{"event":"print_finished","time":"1970-01-01T00:00:00Z","printer":"Test Printer A","progress":100}`, false)
 	})
 
 	// Turning the export off takes the printers out of Home Assistant.

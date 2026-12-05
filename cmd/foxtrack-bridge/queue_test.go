@@ -18,8 +18,8 @@ func withQueue(t *testing.T) {
 	configMutex.Lock()
 	saved := configStore
 	configStore = &config.Config{Printers: []config.Printer{
-		{ID: "p1", Name: "Monsieur", MoonrakerURL: "http://192.168.1.6:7125"},
-		{ID: "p2", Name: "Sherlock", MoonrakerURL: "http://192.168.1.7:7125"},
+		{ID: "p1", Name: "Test Printer A", MoonrakerURL: "http://192.0.2.6:7125"},
+		{ID: "p2", Name: "Test Printer B", MoonrakerURL: "http://192.0.2.7:7125"},
 		{ID: "p3", Name: "Prusa", PrusaLinkURL: "http://192.168.1.8"},
 	}}
 	configMutex.Unlock()
@@ -143,7 +143,7 @@ func TestQueue_StartNext(t *testing.T) {
 		t.Fatalf("a failed start must keep the file queued: %s", names(q["p1"]))
 	}
 	it, err := queueStartNext("p1", ok, start)
-	if err != nil || it.FileName != "a.3mf" || started[0] != "Monsieur:a.3mf" {
+	if err != nil || it.FileName != "a.3mf" || started[0] != "Test Printer A:a.3mf" {
 		t.Fatalf("start: %v %+v %v", err, it, started)
 	}
 	if q := queueSnapshot(); names(q["p1"]) != "b.3mf" {
@@ -205,7 +205,7 @@ func readSavedQueues(t *testing.T) (string, map[string][]queueItem) {
 func TestQueue_SaveDropsRemovedPrinters(t *testing.T) {
 	withQueue(t)
 	configMutex.Lock()
-	configStore.Printers = []config.Printer{{ID: "p1", Name: "Monsieur"}}
+	configStore.Printers = []config.Printer{{ID: "p1", Name: "Test Printer A"}}
 	configMutex.Unlock()
 	printQueue.Lock()
 	printQueue.loaded = true

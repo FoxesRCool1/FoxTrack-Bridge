@@ -50,7 +50,7 @@ func TestLoadConfig_UnchangedFileIsNotRewritten(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 	p := filepath.Join(fbDir, "config.json")
-	body := []byte(`{"api_key":"k","from_a_newer_build":{"keep":true},"printers":[{"id":"p1","name":"Monsieur","newer_field":7}]}`)
+	body := []byte(`{"api_key":"k","from_a_newer_build":{"keep":true},"printers":[{"id":"p1","name":"Test Printer A","newer_field":7}]}`)
 	if err := os.WriteFile(p, body, 0600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -73,20 +73,20 @@ func TestLoadConfig_UnchangedFileIsNotRewritten(t *testing.T) {
 
 func TestLoadConfig_LegacyLocationIsMigrated(t *testing.T) {
 	xdgHome, legacyDir := useLegacyDir(t)
-	legacy := writeLegacyLocation(t, legacyDir, `{"api_key":"k","printers":[{"id":"p1","name":"Monsieur"}]}`)
+	legacy := writeLegacyLocation(t, legacyDir, `{"api_key":"k","printers":[{"id":"p1","name":"Test Printer A"}]}`)
 
 	cfg, err := LoadConfig()
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	if len(cfg.Printers) != 1 || cfg.Printers[0].Name != "Monsieur" {
+	if len(cfg.Printers) != 1 || cfg.Printers[0].Name != "Test Printer A" {
 		t.Fatalf("printers = %+v, want the one from the old location", cfg.Printers)
 	}
 	migrated, err := os.ReadFile(filepath.Join(xdgHome, "FoxTrack-Bridge", "config.json"))
 	if err != nil {
 		t.Fatalf("the config was not written to the preferred location: %v", err)
 	}
-	if !strings.Contains(string(migrated), `"Monsieur"`) || !strings.Contains(string(migrated), `"p1"`) {
+	if !strings.Contains(string(migrated), `"Test Printer A"`) || !strings.Contains(string(migrated), `"p1"`) {
 		t.Fatalf("migrated config lost the printer: %s", migrated)
 	}
 	if _, err := os.Stat(legacy); err != nil {
@@ -98,7 +98,7 @@ func TestLoadConfig_LegacyLocationIsMigrated(t *testing.T) {
 // and written back to the preferred location, next to the backup.
 func TestLoadConfig_CorruptPreferredFallsBackAndMigrates(t *testing.T) {
 	xdgHome, legacyDir := useLegacyDir(t)
-	writeLegacyLocation(t, legacyDir, `{"api_key":"k","printers":[{"id":"p1","name":"Monsieur"}]}`)
+	writeLegacyLocation(t, legacyDir, `{"api_key":"k","printers":[{"id":"p1","name":"Test Printer A"}]}`)
 	fbDir := filepath.Join(xdgHome, "FoxTrack-Bridge")
 	if err := os.MkdirAll(fbDir, 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
@@ -116,7 +116,7 @@ func TestLoadConfig_CorruptPreferredFallsBackAndMigrates(t *testing.T) {
 		t.Fatalf("printers = %+v, want the one from the old location", cfg.Printers)
 	}
 	data, err := os.ReadFile(preferred)
-	if err != nil || !strings.Contains(string(data), `"Monsieur"`) {
+	if err != nil || !strings.Contains(string(data), `"Test Printer A"`) {
 		t.Fatalf("preferred config was not rewritten from the old one: %v %s", err, data)
 	}
 	backups, _ := filepath.Glob(preferred + ".corrupt-*")
@@ -139,7 +139,7 @@ func TestLoadConfig_UnreadableLegacyIsNotAFreshStart(t *testing.T) {
 		t.Skip("running as root bypasses permission bits")
 	}
 	xdgHome, legacyDir := useLegacyDir(t)
-	legacy := writeLegacyLocation(t, legacyDir, `{"api_key":"k","printers":[{"id":"p1","name":"Monsieur"}]}`)
+	legacy := writeLegacyLocation(t, legacyDir, `{"api_key":"k","printers":[{"id":"p1","name":"Test Printer A"}]}`)
 	if err := os.Chmod(legacy, 0); err != nil {
 		t.Fatalf("chmod: %v", err)
 	}
