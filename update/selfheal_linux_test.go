@@ -22,8 +22,8 @@ func TestUnitFromCgroup(t *testing.T) {
 		},
 		{
 			name:   "system template unit",
-			cgroup: "0::/system.slice/system-foxtrack\\x2dbridge.slice/foxtrack-bridge@caleb.service\n",
-			want:   "foxtrack-bridge@caleb.service",
+			cgroup: "0::/system.slice/system-foxtrack\\x2dbridge.slice/foxtrack-bridge@test.service\n",
+			want:   "foxtrack-bridge@test.service",
 		},
 		{
 			name:   "trailing slash",
