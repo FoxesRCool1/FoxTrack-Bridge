@@ -209,14 +209,14 @@ func TestTimelapseIdleEndResult(t *testing.T) {
 			t.Setenv("FOXTRACK_BRIDGE_FFMPEG", "")
 			t.Setenv("PATH", t.TempDir()) // no ffmpeg: the video is a GIF
 			rec := timelapseRecorder()
-			rec.Start(timelapse.Printer{ID: "p1", Name: "Monsieur"}, "a.gcode", false)
+			rec.Start(timelapse.Printer{ID: "p1", Name: "Test Printer A"}, "a.gcode", false)
 			for i := 0; i < timelapse.MinFrames; i++ {
 				if err := rec.Capture("p1", 0, func() ([]byte, error) { return pic.Bytes(), nil }); err != nil {
 					t.Fatal(err)
 				}
 			}
-			mqttpkg.UpdatePrinterState("Monsieur", mqttpkg.TelemetryData{Status: status})
-			t.Cleanup(func() { mqttpkg.ResetPrinterStateForTest("Monsieur"); delete(tlIdle, "p1") })
+			mqttpkg.UpdatePrinterState("Test Printer A", mqttpkg.TelemetryData{Status: status})
+			t.Cleanup(func() { mqttpkg.ResetPrinterStateForTest("Test Printer A"); delete(tlIdle, "p1") })
 
 			now := time.Now()
 			timelapseTick(now)
@@ -235,7 +235,7 @@ func TestTimelapseIdleEndResult(t *testing.T) {
 func TestTimelapseEvents(t *testing.T) {
 	timelapseTestConfig(t)
 	rec := timelapseRecorder()
-	start := events.Event{Kind: events.PrintStarted, PrinterID: "p1", Printer: "Monsieur", File: "a.gcode"}
+	start := events.Event{Kind: events.PrintStarted, PrinterID: "p1", Printer: "Test Printer A", File: "a.gcode"}
 
 	timelapseEvent(start)
 	if rec.Active("p1") {
@@ -272,7 +272,7 @@ func TestTimelapseEvents(t *testing.T) {
 func TestTimelapseCapture_FailureCountSurvivesNotDueTicks(t *testing.T) {
 	timelapseTestConfig(t)
 	rec := timelapseRecorder()
-	rec.Start(timelapse.Printer{ID: "p1", Name: "Monsieur"}, "cube.3mf", false)
+	rec.Start(timelapse.Printer{ID: "p1", Name: "Test Printer A"}, "cube.3mf", false)
 	t.Cleanup(func() {
 		rec.End("p1", "cancelled")
 		tlMu.Lock()
@@ -285,7 +285,7 @@ func TestTimelapseCapture_FailureCountSurvivesNotDueTicks(t *testing.T) {
 		return tlFailing["p1"]
 	}
 	// A hidden camera answers at once with an error, so the first tick fails.
-	p := config.Printer{ID: "p1", Name: "Monsieur", CameraHidden: true}
+	p := config.Printer{ID: "p1", Name: "Test Printer A", CameraHidden: true}
 	timelapseCapture(rec, p, 10*time.Minute)
 	if n := failing(); n != 1 {
 		t.Fatalf("after the first failed picture: count = %d, want 1", n)

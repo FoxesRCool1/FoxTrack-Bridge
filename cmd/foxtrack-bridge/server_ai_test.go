@@ -32,8 +32,8 @@ func jsonPost(path, body string) *http.Request {
 
 func aiPrinters() []config.Printer {
 	return []config.Printer{
-		{ID: "p1", Name: "Monsieur", IP: "192.168.87.22", Serial: "01P00C580801716", LANCode: "81f1aafd"},
-		{ID: "p2", Name: "Sherlock", MoonrakerURL: "http://192.168.87.30:7125"},
+		{ID: "p1", Name: "Test Printer A", IP: "192.0.2.22", Serial: "01P00TEST0000A1", LANCode: "12345678"},
+		{ID: "p2", Name: "Test Printer B", MoonrakerURL: "http://192.0.2.30:7125"},
 	}
 }
 
@@ -442,11 +442,11 @@ func TestExecuteAITool_ListPrintersReportsKind(t *testing.T) {
 		row := r.(map[string]any)
 		kinds[row["name"].(string)] = row["kind"].(string)
 	}
-	if kinds["Monsieur"] != "bambu-lan" {
-		t.Errorf("Monsieur kind = %q, want bambu-lan", kinds["Monsieur"])
+	if kinds["Test Printer A"] != "bambu-lan" {
+		t.Errorf("Test Printer A kind = %q, want bambu-lan", kinds["Test Printer A"])
 	}
-	if kinds["Sherlock"] != "klipper" {
-		t.Errorf("Sherlock kind = %q, want klipper", kinds["Sherlock"])
+	if kinds["Test Printer B"] != "klipper" {
+		t.Errorf("Test Printer B kind = %q, want klipper", kinds["Test Printer B"])
 	}
 }
 
@@ -457,11 +457,11 @@ func TestExecuteAITool_DisconnectedPrinterIsAConnectionError(t *testing.T) {
 	configMutex.Lock()
 	configStore = &config.Config{Printers: aiPrinters()}
 	configMutex.Unlock()
-	const httpErr = `Get "http://192.168.87.30:7125/printer/objects/query": context deadline exceeded`
-	mqttpkg.UpdatePrinterState("Sherlock", mqttpkg.TelemetryData{Status: "disconnected", Error: httpErr})
-	defer mqttpkg.ResetPrinterStateForTest("Sherlock")
+	const httpErr = `Get "http://192.0.2.30:7125/printer/objects/query": context deadline exceeded`
+	mqttpkg.UpdatePrinterState("Test Printer B", mqttpkg.TelemetryData{Status: "disconnected", Error: httpErr})
+	defer mqttpkg.ResetPrinterStateForTest("Test Printer B")
 
-	got := toolValue(t, "get_printer_status", `{"printer_name":"Sherlock"}`)
+	got := toolValue(t, "get_printer_status", `{"printer_name":"Test Printer B"}`)
 	if got["reporting"] != false {
 		t.Errorf("reporting = %v, want false", got["reporting"])
 	}
@@ -478,8 +478,8 @@ func TestExecuteAITool_DisconnectedPrinterIsAConnectionError(t *testing.T) {
 	list := toolValue(t, "list_printers", `{}`)
 	for _, r := range list["printers"].([]any) {
 		row := r.(map[string]any)
-		if row["name"] == "Sherlock" && row["reporting"] != false {
-			t.Errorf("list_printers: Sherlock reporting = %v, want false", row["reporting"])
+		if row["name"] == "Test Printer B" && row["reporting"] != false {
+			t.Errorf("list_printers: Test Printer B reporting = %v, want false", row["reporting"])
 		}
 	}
 }
@@ -491,7 +491,7 @@ func TestExecuteAITool_CameraRefusedWhenNotAllowed(t *testing.T) {
 	configStore = &config.Config{Printers: aiPrinters(), AI: &config.AI{Enabled: true, AllowCamera: false}}
 	configMutex.Unlock()
 
-	got := toolValue(t, "view_printer_camera", `{"printer_name":"Monsieur"}`)
+	got := toolValue(t, "view_printer_camera", `{"printer_name":"Test Printer A"}`)
 	if got["error"] != "not_permitted" {
 		t.Errorf("error = %v, want not_permitted", got["error"])
 	}
@@ -506,14 +506,14 @@ func TestExecuteAITool_CameraHiddenIsNoCamera(t *testing.T) {
 	configStore = &config.Config{Printers: printers, AI: &config.AI{Enabled: true, AllowCamera: true}}
 	configMutex.Unlock()
 
-	got := toolValue(t, "view_printer_camera", `{"printer_name":"Monsieur"}`)
+	got := toolValue(t, "view_printer_camera", `{"printer_name":"Test Printer A"}`)
 	if got["error"] != "no_camera" {
 		t.Errorf("error = %v, want no_camera", got["error"])
 	}
 	list := toolValue(t, "list_printers", `{}`)
 	for _, r := range list["printers"].([]any) {
 		row := r.(map[string]any)
-		if row["name"] == "Monsieur" && row["camera_available"] != false {
+		if row["name"] == "Test Printer A" && row["camera_available"] != false {
 			t.Errorf("hidden camera: camera_available = %v, want false", row["camera_available"])
 		}
 	}
@@ -569,14 +569,14 @@ func TestToolRecentLogs_RedactsStoredSecrets(t *testing.T) {
 	configMutex.Lock()
 	configStore = &config.Config{
 		APIKey:   "fox-token-abcdef",
-		Printers: []config.Printer{{Name: "Monsieur", LANCode: "81f1aafd"}},
+		Printers: []config.Printer{{Name: "Test Printer A", LANCode: "12345678"}},
 		AI:       &config.AI{APIKey: "sk-provider-key-1234"},
 	}
 	configMutex.Unlock()
 
 	logBufMu.Lock()
 	logBuf = []string{
-		"[Monsieur] connect failed with code 81f1aafd",
+		"[Test Printer A] connect failed with code 12345678",
 		"[relay] rejected token fox-token-abcdef",
 		"[assistant] provider key sk-provider-key-1234 refused",
 	}
@@ -589,7 +589,7 @@ func TestToolRecentLogs_RedactsStoredSecrets(t *testing.T) {
 
 	got := toolRecentLogs("", 40)
 	encoded, _ := json.Marshal(got)
-	for _, secret := range []string{"81f1aafd", "fox-token-abcdef", "sk-provider-key-1234"} {
+	for _, secret := range []string{"12345678", "fox-token-abcdef", "sk-provider-key-1234"} {
 		if strings.Contains(string(encoded), secret) {
 			t.Errorf("log output leaked %q: %s", secret, encoded)
 		}
@@ -605,7 +605,7 @@ func TestToolRecentLogs_FiltersByPrinter(t *testing.T) {
 	configMutex.Unlock()
 
 	logBufMu.Lock()
-	logBuf = []string{"[Monsieur] hello", "[Sherlock] hello", "[Monsieur] again"}
+	logBuf = []string{"[Test Printer A] hello", "[Test Printer B] hello", "[Test Printer A] again"}
 	logBufMu.Unlock()
 	t.Cleanup(func() {
 		logBufMu.Lock()
@@ -613,7 +613,7 @@ func TestToolRecentLogs_FiltersByPrinter(t *testing.T) {
 		logBufMu.Unlock()
 	})
 
-	got := toolRecentLogs("Monsieur", 40)
+	got := toolRecentLogs("Test Printer A", 40)
 	lines := got["lines"].([]string)
 	if len(lines) != 2 {
 		t.Fatalf("lines = %d, want 2: %v", len(lines), lines)

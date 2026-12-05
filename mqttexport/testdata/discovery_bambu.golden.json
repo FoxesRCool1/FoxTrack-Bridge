@@ -25,7 +25,7 @@
       ],
       "manufacturer": "Bambu Lab",
       "model": "P1S",
-      "name": "Monsieur",
+      "name": "Test Printer A",
       "via_device": "ftb_abcd1234"
     },
     "device_class": "connectivity",
@@ -45,7 +45,7 @@
       ],
       "manufacturer": "Bambu Lab",
       "model": "P1S",
-      "name": "Monsieur",
+      "name": "Test Printer A",
       "via_device": "ftb_abcd1234"
     },
     "device_class": "running",
@@ -65,7 +65,7 @@
       ],
       "manufacturer": "Bambu Lab",
       "model": "P1S",
-      "name": "Monsieur",
+      "name": "Test Printer A",
       "via_device": "ftb_abcd1234"
     },
     "device_class": "problem",
@@ -86,7 +86,7 @@
       ],
       "manufacturer": "Bambu Lab",
       "model": "P1S",
-      "name": "Monsieur",
+      "name": "Test Printer A",
       "via_device": "ftb_abcd1234"
     },
     "has_entity_name": true,
@@ -106,7 +106,7 @@
       ],
       "manufacturer": "Bambu Lab",
       "model": "P1S",
-      "name": "Monsieur",
+      "name": "Test Printer A",
       "via_device": "ftb_abcd1234"
     },
     "has_entity_name": true,
@@ -126,7 +126,7 @@
       ],
       "manufacturer": "Bambu Lab",
       "model": "P1S",
-      "name": "Monsieur",
+      "name": "Test Printer A",
       "via_device": "ftb_abcd1234"
     },
     "has_entity_name": true,
@@ -146,7 +146,7 @@
       ],
       "manufacturer": "Bambu Lab",
       "model": "P1S",
-      "name": "Monsieur",
+      "name": "Test Printer A",
       "via_device": "ftb_abcd1234"
     },
     "has_entity_name": true,
@@ -169,7 +169,7 @@
       ],
       "manufacturer": "Bambu Lab",
       "model": "P1S",
-      "name": "Monsieur",
+      "name": "Test Printer A",
       "via_device": "ftb_abcd1234"
     },
     "device_class": "temperature",
@@ -192,7 +192,7 @@
       ],
       "manufacturer": "Bambu Lab",
       "model": "P1S",
-      "name": "Monsieur",
+      "name": "Test Printer A",
       "via_device": "ftb_abcd1234"
     },
     "has_entity_name": true,
@@ -212,7 +212,7 @@
       ],
       "manufacturer": "Bambu Lab",
       "model": "P1S",
-      "name": "Monsieur",
+      "name": "Test Printer A",
       "via_device": "ftb_abcd1234"
     },
     "device_class": "temperature",
@@ -235,7 +235,7 @@
       ],
       "manufacturer": "Bambu Lab",
       "model": "P1S",
-      "name": "Monsieur",
+      "name": "Test Printer A",
       "via_device": "ftb_abcd1234"
     },
     "has_entity_name": true,
@@ -257,7 +257,7 @@
       ],
       "manufacturer": "Bambu Lab",
       "model": "P1S",
-      "name": "Monsieur",
+      "name": "Test Printer A",
       "via_device": "ftb_abcd1234"
     },
     "has_entity_name": true,
@@ -277,7 +277,7 @@
       ],
       "manufacturer": "Bambu Lab",
       "model": "P1S",
-      "name": "Monsieur",
+      "name": "Test Printer A",
       "via_device": "ftb_abcd1234"
     },
     "device_class": "duration",
