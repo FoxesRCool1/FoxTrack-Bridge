@@ -11,10 +11,12 @@ permissions:
 jobs:
   test:
     name: Test
+    if: github.repository == 'FoxesRCool1/FoxTrack-Bridge'
     uses: ./.github/workflows/test.yml
 
   create_release:
     name: Create release
+    if: github.repository == 'FoxesRCool1/FoxTrack-Bridge'
     needs: test
     runs-on: ubuntu-latest
     steps:
