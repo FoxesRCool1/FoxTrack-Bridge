@@ -122,6 +122,14 @@ func probePrinter(ctx context.Context, p config.Printer, reachOnly bool) probeRe
 		keep(&p.LANCode, saved.LANCode)
 		keep(&p.APIKey, saved.APIKey)
 		keep(&p.HomeAssistantToken, saved.HomeAssistantToken)
+		// The dashboard shows addresses without their login; an address left
+		// as it was is tested with the login it was saved with.
+		sv := printerURLs(&saved)
+		for k, u := range printerURLs(&p) {
+			if *u != "" && stripURLLogin(*sv[k]) == *u {
+				*u = *sv[k]
+			}
+		}
 		if saved.IsCloud() {
 			p.Connection = config.ConnectionCloud
 		}
@@ -218,6 +226,11 @@ func withScheme(raw string) string {
 func editedURL(v, stored string) string {
 	if v == strings.TrimSpace(stored) {
 		return v
+	}
+	// The dashboard shows the address without its user:pass@ login; left as it
+	// was, it keeps the stored one.
+	if v != "" && hasURLLogin(stored) && v == stripURLLogin(strings.TrimSpace(stored)) {
+		return strings.TrimSpace(stored)
 	}
 	return withScheme(v)
 }

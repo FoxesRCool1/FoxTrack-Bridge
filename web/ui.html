@@ -710,6 +710,14 @@
         </div>
     </div>
     <p id="cloudNotice" class="hidden px-5 pb-3 text-xs text-warning"></p>
+    <!-- No dashboard password: anyone on the network can control the printers. Stays until a password is set. -->
+    <div id="noPasswordBanner" class="hidden px-5 pb-3" role="status">
+        <div class="rounded-lg border border-border bg-panel px-4 py-3 flex flex-wrap items-center gap-3">
+            <i class="fas fa-triangle-exclamation text-warning shrink-0"></i>
+            <p class="min-w-0 flex-1 text-sm">Anyone on your network can control your printers. Set a password in Settings, Security and sharing.</p>
+            <button type="button" class="btn-outline shrink-0" onclick="showView('settings', { noTransition: true }); showSettingsTab('security')">Set a password</button>
+        </div>
+    </div>
 
     <!-- View: Printers -->
     <div id="view-printers" class="px-5 pt-3 pb-5">
@@ -882,6 +890,7 @@
                             <span class="field-label">Key for your slicer (made by the Bridge)</span>
                             <div class="flex items-center gap-2">
                                 <div class="min-w-0 flex-1 rounded-md border border-border px-3 py-1.5"><code id="vpKey" class="field-mono wrap-any"></code></div>
+                                <button type="button" id="vpKeyShow" onclick="showVirtualPrinterKey()" class="btn-outline shrink-0">Show key</button>
                                 <button type="button" onclick="copyVirtualPrinterKey()" class="btn-outline shrink-0">Copy</button>
                             </div>
                         </div>
@@ -1968,6 +1977,18 @@ async function loadConfig() {
     }
     refreshFoxTrackUi();
     renderSettingsNav();
+    checkPasswordBanner();
+}
+
+// Shows the no-password warning until a dashboard password is set.
+async function checkPasswordBanner() {
+    const el = document.getElementById('noPasswordBanner');
+    if (!el) return;
+    try {
+        const r = await fetch('/api/auth/status');
+        const st = await r.json();
+        el.classList.toggle('hidden', !!(st && st.password_set));
+    } catch (_) { /* leave it as it was */ }
 }
 
 async function retryLoadConfig() {
@@ -3000,7 +3021,8 @@ function renderVirtualPrinterCard() {
         + '</li>').join('');
     document.getElementById('vpUrlsNone').classList.toggle('hidden', urls.length > 0);
     document.getElementById('vpUrlsNone').textContent = fill('No address found yet. Use this computer\'s IP address with port {0}.', vp.port);
-    document.getElementById('vpKey').textContent = vp.api_key || '';
+    document.getElementById('vpKey').textContent = vp.api_key_set ? '••••••••••••••••' : '';
+    document.getElementById('vpKeyShow').classList.toggle('hidden', !vp.api_key_set);
     document.getElementById('vpStatus').textContent = vp.running
         ? fill('Listening on port {0}. In the slicer: host type OctoPrint, this address, this key.', vp.port)
         : fill('Port {0} could not be opened. Another program may use it; see the Bridge log.', vp.port);
@@ -3044,9 +3066,20 @@ async function saveVirtualPrinter(enabled, doneText) {
     await loadVirtualPrinter();
 }
 
+// The key is not in the page until asked for (POST /api/virtual-printer/key).
+async function fetchVirtualPrinterKey() {
+    try { return (await apiFetch('/api/virtual-printer/key', { method: 'POST' })).api_key || ''; } catch (_) { return ''; }
+}
+async function showVirtualPrinterKey() {
+    const el = document.getElementById('vpKey');
+    const key = await fetchVirtualPrinterKey();
+    if (key) el.textContent = key; else toast('Could not read the key', 'error');
+}
 async function copyVirtualPrinterKey() {
     const el = document.getElementById('vpKey');
-    toast(await copyText(el.textContent, el) ? 'API key copied' : 'Select the key and copy it by hand', 'info');
+    const key = await fetchVirtualPrinterKey();
+    if (key) el.textContent = key;
+    toast(key && await copyText(key, el) ? 'API key copied' : 'Select the key and copy it by hand', 'info');
 }
 async function copyVirtualPrinterUrl(i) {
     const el = document.getElementById('vpUrl' + i);

@@ -83,17 +83,26 @@ func sseEscape(s string) string {
 // before it connects to any printer or starts any background loop.
 // onListening, if set, runs once the dashboard is ready to answer.
 func StartServer(port int, onListening func()) error {
-	ln, err := listenWithRetry(fmt.Sprintf(":%d", port), listenWait)
+	// "Only this computer" (listen_local_only) binds 127.0.0.1; the default is
+	// every interface, which Docker and other devices on the network need.
+	bindHost := ""
+	if config.PeekListenLocalOnly() {
+		bindHost = "127.0.0.1"
+		log.Printf("The dashboard listens on this computer only (127.0.0.1), as set in Settings.")
+	}
+	ln, err := listenWithRetry(fmt.Sprintf("%s:%d", bindHost, port), listenWait)
 	if err != nil {
 		err = portError{port: port, err: err}
 		log.Print(err)
 		return err
 	}
 
+	newConfig := false
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			log.Printf("No config found; starting fresh")
+			newConfig = true
 		} else if !errors.Is(err, config.ErrCorrupt) {
 			// Unreadable, not unparseable (permissions, a directory in the
 			// way): the file may be fine, so leave it alone and stop.
@@ -109,6 +118,12 @@ func StartServer(port int, onListening func()) error {
 			log.Printf("ERROR: config failed to load (%v); the original file was backed up to %s; starting with an empty config", err, backup)
 		}
 		cfg = &config.Config{Printers: []config.Printer{}}
+		if newConfig {
+			// A brand-new install gets the safe defaults. A config that already
+			// exists keeps its old behaviour for every setting added later
+			// (a missing key means what it always meant).
+			cfg = newInstallConfig()
+		}
 	}
 
 	// Normally main already did this before the config loaded (setupLogging);
@@ -166,21 +181,22 @@ func StartServer(port int, onListening func()) error {
 	http.HandleFunc("/api/update/install", handleUpdateInstall)
 	http.HandleFunc("/api/update/restart", handleUpdateRestart)
 	http.HandleFunc("/api/test", handleTest)
-	http.HandleFunc("/api/control/", handleControl)               // /api/control/{name}/{command}
-	http.HandleFunc("/api/camera/", handleCamera)                 // /api/camera/{name}
-	http.HandleFunc("/api/logs", handleLogs)                      // GET: SSE log stream
-	http.HandleFunc("/api/logs/folder", handleLogFolder)          // GET: where the log files are; POST: open that folder on this computer
-	http.HandleFunc("/api/history", handleHistory)                // GET all history records
-	http.HandleFunc("/api/history/", handleHistoryByPrinter)      // GET /api/history/{name}
-	http.HandleFunc("POST /api/history/note", handleHistoryNote)  // POST: set a note on one record
-	http.HandleFunc("/api/cloud/", handleCloud)                   // Bambu Cloud account: status, login, verify, token, devices, unlink, retry
-	http.HandleFunc("/api/ai/settings", handleAISettings)         // GET/POST: assistant provider settings
-	http.HandleFunc("/api/ai/models", handleAIModels)             // POST: list a provider's models
-	http.HandleFunc("/api/ai/chat", handleAIChat)                 // POST: answer one message
-	http.HandleFunc("/api/discover", handleDiscover)              // GET: find printers on the local network
-	http.HandleFunc("/api/network", handleNetwork)                // GET: this computer's dashboard URLs
-	http.HandleFunc("/api/plug/test", handlePlugTest)             // POST: read a smart plug once
-	http.HandleFunc("/api/virtual-printer", handleVirtualPrinter) // GET: virtual printer address and key
+	http.HandleFunc("/api/control/", handleControl)                      // /api/control/{name}/{command}
+	http.HandleFunc("/api/camera/", handleCamera)                        // /api/camera/{name}
+	http.HandleFunc("/api/logs", handleLogs)                             // GET: SSE log stream
+	http.HandleFunc("/api/logs/folder", handleLogFolder)                 // GET: where the log files are; POST: open that folder on this computer
+	http.HandleFunc("/api/history", handleHistory)                       // GET all history records
+	http.HandleFunc("/api/history/", handleHistoryByPrinter)             // GET /api/history/{name}
+	http.HandleFunc("POST /api/history/note", handleHistoryNote)         // POST: set a note on one record
+	http.HandleFunc("/api/cloud/", handleCloud)                          // Bambu Cloud account: status, login, verify, token, devices, unlink, retry
+	http.HandleFunc("/api/ai/settings", handleAISettings)                // GET/POST: assistant provider settings
+	http.HandleFunc("/api/ai/models", handleAIModels)                    // POST: list a provider's models
+	http.HandleFunc("/api/ai/chat", handleAIChat)                        // POST: answer one message
+	http.HandleFunc("/api/discover", handleDiscover)                     // GET: find printers on the local network
+	http.HandleFunc("/api/network", handleNetwork)                       // GET: this computer's dashboard URLs
+	http.HandleFunc("/api/plug/test", handlePlugTest)                    // POST: read a smart plug once
+	http.HandleFunc("/api/virtual-printer", handleVirtualPrinter)        // GET: virtual printer address (key only as a flag)
+	http.HandleFunc("/api/virtual-printer/key", handleVirtualPrinterKey) // POST: show the key
 
 	// No WriteTimeout: the camera and event streams stay open. The header
 	// timeout stops a client that opens a connection and never sends a request.
@@ -363,6 +379,18 @@ func jsonHeaders(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 }
 
+// newInstallConfig is the config of a Bridge that never had one. New settings
+// that need a safe default start here; a config that exists keeps its old
+// behaviour for every setting added after it was written (a missing key means
+// what it always meant).
+func newInstallConfig() *config.Config {
+	return &config.Config{
+		Printers: []config.Printer{},
+		// frame-ancestors 'self' from the first request.
+		Security: &config.Security{Framing: &config.Framing{}},
+	}
+}
+
 // foxtrackWebOrigins are the browser origins allowed to call this bridge's
 // control and camera endpoints cross-origin.
 //
@@ -376,16 +404,31 @@ func jsonHeaders(w http.ResponseWriter) {
 // own, so a wildcard would let any page the user happens to visit read their
 // printer state and drive their printers.
 var foxtrackWebOrigins = map[string]bool{
-	"https://foxtrack.studio":           true,
-	"https://www.foxtrack.studio":       true,
-	"https://foxtrack-beta.lovable.app": true,
+	"https://foxtrack.studio":     true,
+	"https://www.foxtrack.studio": true,
 }
 
-// isFoxTrackWebOrigin also accepts a loopback dev server, so the web app can be
-// developed against a real bridge. That grants nothing new: any process already
-// on this machine can reach the bridge's unauthenticated API directly.
+// foxtrackBetaOrigin is the FoxTrack beta site. Like a loopback dev server it is
+// accepted only by a dev build or with FOXTRACK_BRIDGE_DEV_ORIGINS=1.
+const foxtrackBetaOrigin = "https://foxtrack-beta.lovable.app"
+
+// devOriginsAllowed says whether the beta site and loopback dev servers may call
+// the bridge cross-origin. A release build refuses them: any web page the user
+// opens that runs on localhost (a dev server, a local app) could otherwise
+// drive their printers. A source build (version "dev") allows them, and so does
+// FOXTRACK_BRIDGE_DEV_ORIGINS=1 for someone developing the web app.
+func devOriginsAllowed() bool {
+	return !version.IsValid(version.AppVersion) || os.Getenv("FOXTRACK_BRIDGE_DEV_ORIGINS") == "1"
+}
+
 func isFoxTrackWebOrigin(origin string) bool {
 	if foxtrackWebOrigins[origin] {
+		return true
+	}
+	if !devOriginsAllowed() {
+		return false
+	}
+	if origin == foxtrackBetaOrigin {
 		return true
 	}
 	u, err := url.Parse(origin)
@@ -1164,6 +1207,15 @@ type redactedPrinter struct {
 	// Plug comes as stored, minus its secrets (local key, password, token).
 	Plug          *config.Plug `json:"plug,omitempty"`
 	PlugSecretSet bool         `json:"plug_secret_set,omitempty"`
+
+	// A user:pass@ login typed into an address is a secret. The addresses above
+	// are shown without it, and these say it is still stored. Saving an address
+	// unchanged keeps the login (resolveConfigUpdate).
+	MoonrakerLoginSet     bool `json:"moonraker_url_login_set,omitempty"`
+	WebcamLoginSet        bool `json:"webcam_url_login_set,omitempty"`
+	PrusaLinkLoginSet     bool `json:"prusalink_url_login_set,omitempty"`
+	HomeAssistantLoginSet bool `json:"home_assistant_url_login_set,omitempty"`
+	OctoPrintLoginSet     bool `json:"octoprint_url_login_set,omitempty"`
 }
 
 // redactedConfig mirrors config.Config with the FoxTrack cloud tokens blanked
@@ -1175,11 +1227,18 @@ type redactedConfig struct {
 	FoxTrack2APIKeySet bool              `json:"foxtrack2_api_key_set"`
 	Printers           []redactedPrinter `json:"printers"`
 	AutoUpdate         bool              `json:"auto_update,omitempty"`
+	ListenLocalOnly    bool              `json:"listen_local_only"`
 	BambuCloud         *redactedCloud    `json:"bambu_cloud,omitempty"`
 	AI                 *redactedAI       `json:"ai,omitempty"`
-	// VirtualPrinter is shown as stored: the key is what the user types into
-	// the slicer, so the dashboard has to be able to show it.
-	VirtualPrinter *config.VirtualPrinter `json:"virtual_printer,omitempty"`
+	// VirtualPrinter is shown without its key; POST /api/virtual-printer/key
+	// returns it for the Show key button.
+	VirtualPrinter *redactedVirtualPrinter `json:"virtual_printer,omitempty"`
+}
+
+type redactedVirtualPrinter struct {
+	Enabled   bool `json:"enabled,omitempty"`
+	Port      int  `json:"port,omitempty"`
+	APIKeySet bool `json:"api_key_set"`
 }
 
 // redactedAI mirrors config.AI without the provider key, the same way
@@ -1236,14 +1295,14 @@ func redactPrinter(p config.Printer) redactedPrinter {
 		IP:           p.IP,
 		Serial:       p.Serial,
 		LANCodeSet:   p.LANCode != "",
-		MoonrakerURL: p.MoonrakerURL,
+		MoonrakerURL: stripURLLogin(p.MoonrakerURL),
 		APIKeySet:    p.APIKey != "",
-		WebcamURL:    p.WebcamURL,
+		WebcamURL:    stripURLLogin(p.WebcamURL),
 		CameraHidden: p.CameraHidden,
 		Connection:   p.Connection,
 
-		PrusaLinkURL:          p.PrusaLinkURL,
-		HomeAssistantURL:      p.HomeAssistantURL,
+		PrusaLinkURL:          stripURLLogin(p.PrusaLinkURL),
+		HomeAssistantURL:      stripURLLogin(p.HomeAssistantURL),
 		HomeAssistantTokenSet: p.HomeAssistantToken != "",
 		HAStateEntity:         p.HAStateEntity,
 		HAProgressEntity:      p.HAProgressEntity,
@@ -1251,9 +1310,15 @@ func redactPrinter(p config.Printer) redactedPrinter {
 		HABedEntity:           p.HABedEntity,
 		HAFileEntity:          p.HAFileEntity,
 		HARemainingEntity:     p.HARemainingEntity,
-		OctoPrintURL:          p.OctoPrintURL,
+		OctoPrintURL:          stripURLLogin(p.OctoPrintURL),
 		Plug:                  plug,
 		PlugSecretSet:         plugHasSecret(p.Plug),
+
+		MoonrakerLoginSet:     hasURLLogin(p.MoonrakerURL),
+		WebcamLoginSet:        hasURLLogin(p.WebcamURL),
+		PrusaLinkLoginSet:     hasURLLogin(p.PrusaLinkURL),
+		HomeAssistantLoginSet: hasURLLogin(p.HomeAssistantURL),
+		OctoPrintLoginSet:     hasURLLogin(p.OctoPrintURL),
 	}
 }
 
@@ -1427,6 +1492,7 @@ func redactConfig(cfg *config.Config) redactedConfig {
 		FoxTrack2APIKeySet: cfg.FoxTrack2APIKey != "",
 		Printers:           make([]redactedPrinter, len(cfg.Printers)),
 		AutoUpdate:         cfg.AutoUpdate,
+		ListenLocalOnly:    cfg.ListenLocalOnly,
 	}
 	for i, p := range cfg.Printers {
 		out.Printers[i] = redactPrinter(p)
@@ -1435,7 +1501,9 @@ func redactConfig(cfg *config.Config) redactedConfig {
 		out.BambuCloud = &redactedCloud{Linked: true, Email: bc.Email, Region: bc.Region, TokenExpiresAt: bc.ExpiresAt}
 	}
 	out.AI = redactAI(cfg.AI)
-	out.VirtualPrinter = cfg.VirtualPrinter
+	if v := cfg.VirtualPrinter; v != nil {
+		out.VirtualPrinter = &redactedVirtualPrinter{Enabled: v.Enabled, Port: v.Port, APIKeySet: v.APIKey != ""}
+	}
 	return out
 }
 
@@ -1625,6 +1693,9 @@ func resolveConfigUpdate(old *config.Config, body []byte) (*config.Config, error
 	if _, ok := raw["auto_update"]; !ok && old != nil {
 		newCfg.AutoUpdate = old.AutoUpdate
 	}
+	if _, ok := raw["listen_local_only"]; !ok && old != nil {
+		newCfg.ListenLocalOnly = old.ListenLocalOnly
+	}
 	if _, ok := raw["debug_log"]; !ok && old != nil {
 		newCfg.DebugLog = old.DebugLog
 	}
@@ -1652,6 +1723,9 @@ func resolveConfigUpdate(old *config.Config, body []byte) (*config.Config, error
 		if err := rejectLongNames(newCfg.Printers); err != nil {
 			return nil, err
 		}
+	}
+	if old != nil {
+		keepPrinterURLLogins(&newCfg, old) // the dashboard sees addresses without their login
 	}
 	applyStoredSecrets(&newCfg, old)
 	if printersPresent {

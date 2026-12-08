@@ -14,6 +14,7 @@
 
     let view = null;
     let shares = null;
+    let localOnly = false;
 
     function fmtDate(sec) {
         try { return new Date(sec * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }); }
@@ -60,28 +61,38 @@
                 </div>
             </form>
             ${on ? `<div class="mt-3 text-xs text-text-2 flex items-center gap-1">Forgot the password? ${tip('<span data-i18n-html>Stop the Bridge, run it once with <code>--reset-password</code>, then start it again.</span> <a href="https://github.com/FoxesRCool1/FoxTrack-Bridge#forgot-password" target="_blank" rel="noopener">Steps in the README</a>', 'About a forgotten password')}</div>
-                <div class="mt-4 flex justify-end"><button type="button" id="secSignOut" class="btn-ghost">Sign out of this browser</button></div>` : ''}
+                <div class="mt-4 flex flex-wrap justify-end gap-2">
+                    <button type="button" id="secSignOutAll" class="btn-outline">Sign out everywhere</button>
+                    <button type="button" id="secSignOut" class="btn-ghost">Sign out of this browser</button></div>` : ''}
 
             <div class="mt-8 pt-6 border-t border-border">
                 <div class="flex items-center gap-2">
                     <h3 class="text-sm font-medium">API tokens</h3>
-                    ${tip('<span data-i18n-html>For Home Assistant, Prometheus or your own scripts. Send it as <code>Authorization: Bearer &lt;token&gt;</code>. A token only matters once a password is set.</span>', 'About API tokens')}
+                    ${tip('<span data-i18n-html>For Home Assistant, Prometheus or your own scripts. Send it as <code>Authorization: Bearer &lt;token&gt;</code>. A token needs a password first. A read token can look but not change anything, so use it for Prometheus; make a full token only for something that must control printers.</span>', 'About API tokens')}
                 </div>
                 <div id="secTokenList" class="mt-3">
                     ${tokens.length ? tokens.map(t => `
                         <div class="sec-row">
                             <div class="min-w-0">
                                 <p class="text-sm font-medium truncate" data-no-i18n>${escHtml(t.name)}</p>
-                                <p class="text-xs text-text-2 sec-num">…${escHtml(t.hint)} · <span>${createdOn(escHtml(fmtDate(t.created_at)))}</span></p>
+                                <p class="text-xs text-text-2 sec-num">…${escHtml(t.hint)} · <span>${t.scope === 'read' ? 'Read only' : 'Full access'}</span> · <span>${createdOn(escHtml(fmtDate(t.created_at)))}</span></p>
                             </div>
                             <button type="button" class="btn-danger btn-xs" data-revoke="${escHtml(t.id)}" aria-label="Revoke ${escHtml(t.name)}">Revoke</button>
                         </div>`).join('') : '<p class="text-xs text-text-2">No tokens yet.</p>'}
                 </div>
                 <div id="secNewToken" class="hidden mt-3"></div>
-                <form id="secTokenForm" class="mt-4 flex gap-2" novalidate>
+                ${on ? '' : '<p class="mt-3 text-xs text-text-2" id="secTokenNeedPw">Set a password above to create API tokens.</p>'}
+                <form id="secTokenForm" class="mt-4 flex flex-wrap gap-2" novalidate>
                     <label for="secTokenName" class="sr-only">Token name</label>
-                    <input id="secTokenName" class="field" placeholder="Name, e.g. Home Assistant" maxlength="60">
-                    <button type="submit" class="btn-outline btn-lg shrink-0">Create token</button>
+                    <input id="secTokenName" class="field flex-1 min-w-[10rem]" placeholder="Name, e.g. Prometheus" maxlength="60" ${on ? '' : 'disabled'}>
+                    <div class="select-wrap">
+                        <label for="secTokenScope" class="sr-only">What the token may do</label>
+                        <select id="secTokenScope" class="field" ${on ? '' : 'disabled'}>
+                            <option value="read">Read only</option>
+                            <option value="full">Full access</option>
+                        </select><i class="fas fa-chevron-down"></i>
+                    </div>
+                    <button type="submit" class="btn-outline btn-lg shrink-0" ${on ? '' : 'disabled'}>Create token</button>
                 </form>
             </div>
 
@@ -95,7 +106,7 @@
                         <div class="sec-row">
                             <div class="min-w-0">
                                 <p class="text-sm font-medium truncate" data-no-i18n>${escHtml(s.name)}</p>
-                                <p class="text-xs text-text-2 sec-num">${s.printer_name ? '<span data-no-i18n>' + escHtml(s.printer_name) + '</span>' : '<span>Printer removed</span>'} · <span>${s.camera ? 'Camera' : 'No camera'}</span> · <span>${createdOn(escHtml(fmtDate(s.created_at)))}</span> · …${escHtml(s.hint)}</p>
+                                <p class="text-xs text-text-2 sec-num">${s.printer_name ? '<span data-no-i18n>' + escHtml(s.printer_name) + '</span>' : '<span>Printer removed</span>'} · <span>${s.camera ? 'Camera' : 'No camera'}</span> · <span>${createdOn(escHtml(fmtDate(s.created_at)))}</span> · <span>${s.expires_at ? (s.expired ? 'Expired' : fill('expires {0}', escHtml(fmtDate(s.expires_at)))) : 'Never expires'}</span> · …${escHtml(s.hint)}</p>
                             </div>
                             <button type="button" class="btn-danger btn-xs" data-share-revoke="${escHtml(s.id)}" aria-label="Revoke ${escHtml(s.name)}">Revoke</button>
                         </div>`).join('') : '<p class="text-xs text-text-2">No share links yet.</p>'}
@@ -112,11 +123,33 @@
                         <label for="secShareName" class="sr-only">Name</label>
                         <input id="secShareName" class="field" placeholder="e.g. Living room" maxlength="60">
                         <label class="inline-flex items-center gap-2 cursor-pointer tap-32"><input type="checkbox" id="secShareCamera" class="w-4 h-4 rounded"> Show the camera</label>
+                        <div class="select-wrap">
+                            <label for="secShareDays" class="sr-only">How long the link works</label>
+                            <select id="secShareDays" class="field">
+                                <option value="7">Works for 7 days</option>
+                                <option value="30">Works for 30 days</option>
+                                <option value="90">Works for 90 days</option>
+                                <option value="0">Never expires</option>
+                            </select><i class="fas fa-chevron-down"></i>
+                        </div>
                         <button type="submit" class="btn-outline btn-lg shrink-0">Create link</button>
                     </div>
                 </form>
+            </div>
+
+            <div class="mt-8 pt-6 border-t border-border">
+                <h3 class="text-sm font-medium">Who can reach the dashboard</h3>
+                <label class="mt-3 flex items-start gap-2 cursor-pointer"><input type="checkbox" id="secLocalOnly" class="w-4 h-4 rounded mt-0.5" ${localOnly ? 'checked' : ''}>
+                    <span class="text-sm">Only this computer<span class="block text-xs text-text-2">The dashboard stops answering other devices on your network. Takes effect when the Bridge restarts. Leave this off in Docker.</span></span></label>
+                <div class="mt-4">
+                    <label for="secFrameAllow" class="field-label flex items-center gap-1">Pages that may show this dashboard ${tip('<span data-i18n-html>One address per line, like <code>https://homeassistant.local:8123</code>. Needed for a Home Assistant panel that shows the dashboard in a frame. Every other site is refused.</span>', 'About framing')}</label>
+                    <textarea id="secFrameAllow" class="field field-mono" rows="2" placeholder="https://homeassistant.local:8123">${escHtml((view.framing_allow || []).join('\n'))}</textarea>
+                    ${view.framing_set ? '' : '<p class="mt-1.5 text-xs text-text-2">This Bridge was set up before this option, so other sites can still frame it until you save here.</p>'}
+                    <div class="mt-2 flex justify-end"><button type="button" id="secFrameSave" class="btn-outline">Save</button></div>
+                </div>
             </div>`;
         wire(el);
+        if (typeof checkPasswordBanner === 'function') checkPasswordBanner();
     }
 
     function wire(el) {
@@ -131,6 +164,7 @@
             try {
                 view = await apiFetch('/api/security', { method: 'POST', body: JSON.stringify({ current: cur ? cur.value : '', new: nw.value }) });
                 toast(view.password_set ? 'Password saved. This browser stays signed in.' : 'Saved.');
+                if (view.tokens_revoked) toast(fill('{0} API token(s) made before the password were removed. Create new ones.', view.tokens_revoked), 'info');
                 render(el);
             } catch (err) {
                 btn.disabled = false;
@@ -150,6 +184,24 @@
                 render(el);
             } catch (err) { toast(err.message, 'error'); }
         });
+        const soa = el.querySelector('#secSignOutAll');
+        if (soa) soa.addEventListener('click', async () => {
+            const ok = await confirmDialog({ title: 'Sign out everywhere?', body: 'Every browser and phone signed in to this dashboard is signed out, including ones set to stay signed in. This browser stays signed in. API tokens keep working.', confirmLabel: 'Sign out everywhere' });
+            if (!ok) return;
+            try { view = await apiFetch('/api/security/signout-all', { method: 'POST' }); toast('Signed out everywhere else.'); }
+            catch (err) { toast(err.message, 'error'); }
+        });
+        const lo = el.querySelector('#secLocalOnly');
+        if (lo) lo.addEventListener('change', async () => {
+            try { await apiFetch('/api/config', { method: 'POST', body: JSON.stringify({ listen_local_only: lo.checked }) }); localOnly = lo.checked; toast('Saved. It applies when the Bridge restarts.'); }
+            catch (err) { lo.checked = !lo.checked; toast(err.message, 'error'); }
+        });
+        const fs = el.querySelector('#secFrameSave');
+        if (fs) fs.addEventListener('click', async () => {
+            const allow = el.querySelector('#secFrameAllow').value.split(/[\s,]+/).filter(Boolean);
+            try { view = await apiFetch('/api/security/framing', { method: 'POST', body: JSON.stringify({ allow }) }); toast('Saved.'); render(el); }
+            catch (err) { toast(err.message, 'error'); }
+        });
         const so = el.querySelector('#secSignOut');
         if (so) so.addEventListener('click', async () => {
             try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch (_) {}
@@ -159,7 +211,7 @@
             e.preventDefault();
             const name = el.querySelector('#secTokenName').value.trim();
             try {
-                const res = await apiFetch('/api/security/tokens', { method: 'POST', body: JSON.stringify({ name }) });
+                const res = await apiFetch('/api/security/tokens', { method: 'POST', body: JSON.stringify({ name, scope: el.querySelector('#secTokenScope').value }) });
                 view = res.view;
                 render(el);
                 const box = el.querySelector('#secNewToken');
@@ -189,7 +241,7 @@
             const printerId = sel.value;
             if (!printerId) { sel.classList.add('field-invalid'); sel.focus(); toast('Pick a printer to share.', 'error'); return; }
             sel.classList.remove('field-invalid');
-            const body = { name: el.querySelector('#secShareName').value.trim(), printer_id: printerId, camera: el.querySelector('#secShareCamera').checked };
+            const body = { name: el.querySelector('#secShareName').value.trim(), printer_id: printerId, camera: el.querySelector('#secShareCamera').checked, expires_in_days: parseInt(el.querySelector('#secShareDays').value, 10) };
             try {
                 const res = await apiFetch('/api/shares', { method: 'POST', body: JSON.stringify(body) });
                 shares = res.shares;
@@ -227,6 +279,7 @@
         catch (err) { el.innerHTML = '<h2 class="font-heading text-xl font-medium leading-tight">Security and sharing</h2><p class="mt-3 text-sm text-danger">' + escHtml(friendlyError(err.message)) + '</p>'; return; }
         try { shares = await apiFetch('/api/shares'); }
         catch (_) { shares = []; }
+        try { localOnly = !!(await apiFetch('/api/config')).listen_local_only; } catch (_) {}
         render(el);
     }
 

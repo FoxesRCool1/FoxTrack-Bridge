@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"foxtrack-bridge/config"
 	"foxtrack-bridge/events"
@@ -52,6 +53,13 @@ func mqttExportSettings() config.MQTTExport {
 	return *configStore.MQTTExport
 }
 
+// mqttExportStored reports whether config.json already has an mqtt_export block.
+func mqttExportStored() bool {
+	configMutex.RLock()
+	defer configMutex.RUnlock()
+	return configStore != nil && configStore.MQTTExport != nil
+}
+
 // ensureMQTTBridgeID gives the block a stable ID the first time it is used and
 // saves it. It is what keeps the Home Assistant devices the same after a new
 // container or a new host name.
@@ -84,6 +92,10 @@ type mqttExportView struct {
 	Discovery       bool   `json:"discovery"`
 	DiscoveryPrefix string `json:"discovery_prefix"`
 	SkipCertCheck   bool   `json:"skip_cert_check"`
+	AllowCommands   bool   `json:"allow_commands"`
+	// CommandsWarning is set while the broker may send commands and no broker
+	// username is set: anyone who can reach the broker could stop a print.
+	CommandsWarning string `json:"commands_warning,omitempty"`
 	Connected       bool   `json:"connected"`
 	Error           string `json:"error"`
 }
@@ -96,7 +108,12 @@ func mqttExportViewOf(c config.MQTTExport) mqttExportView {
 		c.DiscoveryPrefix = mqttexport.DefaultDiscoveryPrefix
 	}
 	connected, errText := mqttExporter.Status()
+	warn := ""
+	if c.CommandsAllowed() && strings.TrimSpace(c.Username) == "" {
+		warn = "Anyone who can reach your broker can pause or stop your prints. Set a broker username and password, or turn off commands from the broker."
+	}
 	return mqttExportView{
+		AllowCommands: c.CommandsAllowed(), CommandsWarning: warn,
 		Enabled: c.Enabled, Broker: c.Broker, Username: c.Username, PasswordSet: c.Password != "",
 		TopicPrefix: c.TopicPrefix, Discovery: c.Discovery, DiscoveryPrefix: c.DiscoveryPrefix,
 		SkipCertCheck: c.SkipCertCheck, Connected: connected, Error: errText,
@@ -115,6 +132,12 @@ type mqttExportRequest struct {
 func decodeMQTTExport(w http.ResponseWriter, r *http.Request) (mqttExportRequest, bool) {
 	stored := mqttExportSettings()
 	req := mqttExportRequest{MQTTExport: stored}
+	if !mqttExportStored() {
+		// No block yet: this is a new setup, so commands from the broker start
+		// off. A block saved before this setting existed keeps them on.
+		off := false
+		req.AllowCommands = &off
+	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "That request was not valid JSON.")
 		return req, false
@@ -142,7 +165,12 @@ func handleMQTTExport(w http.ResponseWriter, r *http.Request) {
 	case "OPTIONS":
 		return
 	case "GET":
-		json.NewEncoder(w).Encode(mqttExportViewOf(mqttExportSettings()))
+		c := mqttExportSettings()
+		if !mqttExportStored() {
+			off := false
+			c.AllowCommands = &off // a new setup starts with broker commands off
+		}
+		json.NewEncoder(w).Encode(mqttExportViewOf(c))
 	case "POST":
 		if !requireJSON(w, r) {
 			return

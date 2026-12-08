@@ -191,7 +191,10 @@ type notifyChannelView struct {
 	Events   []string        `json:"events"` // what it sends now (the default set when none was chosen)
 	Printers []string        `json:"printers"`
 	Snapshot bool            `json:"snapshot"`
-	Last     *notifyResult   `json:"last,omitempty"`
+	// AllowPrivate: a webhook may target this network. True for a channel made
+	// before the setting existed.
+	AllowPrivate bool          `json:"allow_private"`
+	Last         *notifyResult `json:"last,omitempty"`
 }
 
 type notifyEventInfo struct {
@@ -235,6 +238,7 @@ func redactNotifications(n *config.Notifications) notifyView {
 		cv := notifyChannelView{
 			ID: ch.ID, Name: ch.Name, Kind: ch.Kind, Enabled: ch.Enabled, TokenSet: ch.Token != "",
 			Target: ch.Target, Events: []string{}, Printers: append([]string{}, ch.Printers...), Snapshot: ch.Snapshot,
+			AllowPrivate: ch.PrivateAllowed(),
 		}
 		if notify.HasSecretURL(ch.Kind) {
 			cv.URLSet = ch.URL != ""
@@ -330,6 +334,7 @@ func fillChannel(in notifyChannelReq, old *config.NotifyChannel) config.NotifyCh
 	default:
 		ch.Token = "" // this service has no token
 	}
+	ch.AllowPrivate = resolveAllowPrivate(ch, old)
 	if old == nil || old.Kind != ch.Kind {
 		return ch
 	}
@@ -346,6 +351,25 @@ func fillChannel(in notifyChannelReq, old *config.NotifyChannel) config.NotifyCh
 		ch.SMTP.Password = old.SMTP.Password
 	}
 	return ch
+}
+
+// resolveAllowPrivate decides a webhook channel's allow_private. An explicit
+// answer from the form stands. Without one, a channel already saved with the
+// same address keeps what it had (a channel from before the field stays
+// allowed); anything else is new and starts blocked. Other services have no
+// such setting.
+func resolveAllowPrivate(ch config.NotifyChannel, old *config.NotifyChannel) *bool {
+	if ch.Kind != "webhook" {
+		return nil
+	}
+	if ch.AllowPrivate != nil {
+		return ch.AllowPrivate
+	}
+	if old != nil && old.Kind == ch.Kind && old.URL == ch.URL {
+		return old.AllowPrivate
+	}
+	no := false
+	return &no
 }
 
 func findChannel(list []config.NotifyChannel, id string) *config.NotifyChannel {

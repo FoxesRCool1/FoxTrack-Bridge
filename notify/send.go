@@ -115,7 +115,13 @@ func Validate(ch config.NotifyChannel) error {
 	case "discord", "slack":
 		return needURL("a webhook URL")
 	case "webhook":
-		return needURL("a URL")
+		if err := needURL("a URL"); err != nil {
+			return err
+		}
+		if !ch.PrivateAllowed() {
+			return CheckPublicURL(ch.URL)
+		}
+		return nil
 	case "ntfy":
 		return needURL("a topic URL")
 	case "gotify":
@@ -196,12 +202,16 @@ func sameRequestOnly(req *http.Request, via []*http.Request) error {
 // do sends the request build makes. A 429 or 5xx gets one retry after
 // Retry-After (at most 30 s). The body of a reply is capped.
 func do(ctx context.Context, svc string, build func() (*http.Request, error)) (reply, error) {
+	return doWith(client, ctx, svc, build)
+}
+
+func doWith(c *http.Client, ctx context.Context, svc string, build func() (*http.Request, error)) (reply, error) {
 	for attempt := 0; ; attempt++ {
 		req, err := build()
 		if err != nil {
 			return reply{}, err
 		}
-		resp, err := client.Do(req.WithContext(ctx))
+		resp, err := c.Do(req.WithContext(ctx))
 		if err != nil {
 			return reply{}, netErr(svc, err)
 		}
@@ -638,7 +648,11 @@ func sendWebhook(ctx context.Context, ch config.NotifyChannel, m Message) error 
 	if m.Snapshot != nil {
 		p.Snapshot = base64.StdEncoding.EncodeToString(m.Snapshot)
 	}
-	r, err := do(ctx, "The webhook", func() (*http.Request, error) { return jsonReq("POST", ch.URL, p) })
+	c := client
+	if !ch.PrivateAllowed() {
+		c = publicClient
+	}
+	r, err := doWith(c, ctx, "The webhook", func() (*http.Request, error) { return jsonReq("POST", ch.URL, p) })
 	if err != nil {
 		return err
 	}

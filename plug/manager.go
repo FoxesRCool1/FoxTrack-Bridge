@@ -181,6 +181,17 @@ func (m *Manager) Has(name string) bool {
 // prints, is paused, or is still hot: the app disables the button then too,
 // but the Bridge is the last word.
 func (m *Manager) Set(ctx context.Context, name string, on bool) error {
+	return m.set(ctx, name, on, false)
+}
+
+// SetForced is Set without the printing/paused check, for a person who chose
+// to cut the power anyway (FoxTrack's force option). An unknown state and a hot
+// nozzle still refuse it.
+func (m *Manager) SetForced(ctx context.Context, name string, on bool) error {
+	return m.set(ctx, name, on, true)
+}
+
+func (m *Manager) set(ctx context.Context, name string, on bool, force bool) error {
 	m.mu.Lock()
 	e, ok := m.plugs[name]
 	if !ok {
@@ -209,7 +220,7 @@ func (m *Manager) Set(ctx context.Context, name string, on bool) error {
 		switch {
 		case !ok:
 			return ErrUnknown
-		case inPrint:
+		case inPrint && !force: // force skips only this check, never the hot-nozzle one
 			return ErrPrinting
 		case nozzle > coolNozzleC:
 			return ErrHot

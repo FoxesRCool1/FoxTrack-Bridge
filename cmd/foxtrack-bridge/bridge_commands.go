@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"foxtrack-bridge/plug"
 	"io"
 	"log"
 	"net/http"
@@ -378,6 +379,34 @@ func refuseHomeMidPrint(name, command string) error {
 	return nil
 }
 
+// errPrinterBusy answers a FoxTrack plug_off while the printer prints or is
+// paused. The text starts with the code FoxTrack knows it by, then a sentence
+// it can show as it is.
+var errPrinterBusy error = printerBusyError{}
+
+type printerBusyError struct{}
+
+func (printerBusyError) Error() string {
+	return "printer_busy: The printer is printing or paused, so the Bridge did not cut its power. Wait for the print to end, or turn the plug off anyway with force."
+}
+
+// Is lets code that tests for the plug guard's own refusal still match.
+func (printerBusyError) Is(target error) bool { return target == plug.ErrPrinting }
+
+// refusePlugOffMidPrint stops a plug_off from FoxTrack while the printer
+// reports anything but a settled state, unless args.force is true. A state the
+// printer does not report is left to the plug's own guard. The dashboard goes
+// straight to that guard and keeps its behaviour.
+func refusePlugOffMidPrint(name, command string, force bool) error {
+	if command != "plug_off" || force {
+		return nil
+	}
+	if s, ok := printerLiveState(name); ok && s != nil && !mqttpkg.Settled(s.Status) {
+		return errPrinterBusy
+	}
+	return nil
+}
+
 // executeBridgeCommand resolves external_id to a local printer and dispatches
 // the command directly to the appropriate driver, with no HTTP roundtrip through
 // the bridge's own server.
@@ -404,7 +433,11 @@ func executeBridgeCommand(cmd bridgeCommand) error {
 	}
 
 	if isPlugCommand(cmd.Command) {
-		return runPlugCommandForFoxTrack(matchedName, cmd.Command)
+		force, _ := cmd.Args["force"].(bool)
+		if err := refusePlugOffMidPrint(matchedName, cmd.Command, force); err != nil {
+			return err
+		}
+		return runPlugCommandForFoxTrack(matchedName, cmd.Command, force)
 	}
 	if err := refuseHomeMidPrint(matchedName, cmd.Command); err != nil {
 		return err

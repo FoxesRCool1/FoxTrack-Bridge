@@ -88,6 +88,23 @@ func exportableConfig(cfg *config.Config) *config.Config {
 	if out.MQTTExport != nil {
 		out.MQTTExport.Password = ""
 	}
+	// A login typed into any other address goes too.
+	for i := range out.Printers {
+		if g := out.Printers[i].Plug; g != nil {
+			g.Address = stripURLLogin(g.Address)
+		}
+	}
+	if out.AI != nil {
+		out.AI.BaseURL = stripURLLogin(out.AI.BaseURL)
+	}
+	if out.Spoolman != nil {
+		out.Spoolman.URL = stripURLLogin(out.Spoolman.URL)
+	}
+	if out.Notifications != nil {
+		for i := range out.Notifications.Channels {
+			out.Notifications.Channels[i].URL = stripURLLogin(out.Notifications.Channels[i].URL)
+		}
+	}
 	return out
 }
 
@@ -114,6 +131,12 @@ func stripURLLogin(raw string) string {
 	}
 	u.User = nil
 	return u.String()
+}
+
+// hasURLLogin reports whether raw carries a user:pass@ login.
+func hasURLLogin(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	return err == nil && u.User != nil
 }
 
 // keepPrinterURLLogins gives an imported printer address back the login the
@@ -183,8 +206,10 @@ func handleConfigExport(w http.ResponseWriter, r *http.Request) {
 	}
 	configMutex.RLock()
 	var cfg *config.Config
+	var secrets []string
 	if configStore != nil {
 		cfg = exportableConfig(configStore)
+		secrets = exportSecrets(configStore)
 	} else {
 		cfg = &config.Config{Printers: []config.Printer{}}
 	}
@@ -193,6 +218,18 @@ func handleConfigExport(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// Last line of defence: a backup is a file people share, so none of the
+	// stored secrets may be in it, whatever field a future change forgot.
+	for _, sec := range secrets {
+		// A whole value, not a piece of text: a short secret must not match
+		// inside an unrelated word.
+		q, _ := json.Marshal(sec)
+		if strings.Contains(string(inner), string(q)) {
+			log.Printf("ERROR: the settings backup was refused: it would contain a stored secret")
+			writeErr(w, http.StatusInternalServerError, "The backup was not made: it would have contained a password or key. Please report this.")
+			return
+		}
 	}
 	now := time.Now()
 	data, err := json.MarshalIndent(configBackup{

@@ -121,6 +121,23 @@ func handleAISettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// A key must not travel over plain http, and plain http must stay on
+		// this network (ai.ResolveBaseURL says why).
+		if (req.Preset == ai.PresetCustom || req.Preset == ai.PresetLocal) && strings.TrimSpace(req.BaseURL) != "" {
+			// The key that would be in use: a new one, or the stored one while
+			// the endpoint is unchanged (a changed endpoint drops it).
+			key := ""
+			if req.APIKey != nil {
+				key = strings.TrimSpace(*req.APIKey)
+			} else if st := aiSettings(); sameAIEndpoint(ai.Settings{Preset: st.Preset, BaseURL: st.BaseURL}, ai.Settings{Preset: req.Preset, BaseURL: strings.TrimSpace(req.BaseURL)}) {
+				key = st.APIKey
+			}
+			if _, err := (ai.Settings{Preset: req.Preset, BaseURL: req.BaseURL, APIKey: key}).ResolveBaseURL(); err != nil {
+				writeErr(w, http.StatusBadRequest, "The base URL is not accepted: "+err.Error()+".")
+				return
+			}
+		}
+
 		configMutex.Lock()
 		if configStore.AI == nil {
 			configStore.AI = &config.AI{}
@@ -728,29 +745,7 @@ func toolPrintHistory(printerName string, limit int) ai.ToolResult {
 func logSecrets() []string {
 	configMutex.RLock()
 	defer configMutex.RUnlock()
-
-	var secrets []string
-	add := func(s string) {
-		if len(strings.TrimSpace(s)) >= 6 {
-			secrets = append(secrets, strings.TrimSpace(s))
-		}
-	}
-	if configStore != nil {
-		add(configStore.APIKey)
-		add(configStore.FoxTrack2APIKey)
-		for _, p := range configStore.Printers {
-			add(p.LANCode)
-			add(p.APIKey)
-		}
-		if bc := configStore.BambuCloud; bc != nil {
-			add(bc.AccessToken)
-			add(bc.Email)
-		}
-		if a := configStore.AI; a != nil {
-			add(a.APIKey)
-		}
-	}
-	return secrets
+	return allSecrets(configStore)
 }
 
 func toolRecentLogs(printerName string, lines int) map[string]any {

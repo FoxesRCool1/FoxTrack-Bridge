@@ -120,7 +120,7 @@ var commands = map[string]bool{"pause": true, "resume": true, "stop": true, "lig
 // messages: a retained "stop" would run again on every reconnect.
 func ParseCommand(c config.MQTTExport, topic, payload string, retained bool) (printerID, command string, ok bool) {
 	rest, found := strings.CutPrefix(topic, c.TopicPrefix+"/")
-	if !found || retained {
+	if !found || retained || !c.CommandsAllowed() {
 		return "", "", false
 	}
 	id, suffix, found := strings.Cut(rest, "/")

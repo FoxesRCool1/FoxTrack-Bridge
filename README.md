@@ -398,9 +398,13 @@ curl -H "Authorization: Bearer ftk_your_token" "http://192.168.1.20:8080/api/his
 
 Out of the box, anyone on your network can open the dashboard and control your printers, as with most printer interfaces. Set a password under **Settings > Security and sharing** and every page and API call then needs a signed-in browser or an API token (`Authorization: Bearer ftk_...`). Passwords are stored as salted PBKDF2 hashes and tokens as SHA-256 hashes. After five wrong passwords, sign-in slows down.
 
-**Share links**, on the same page, give one person a read-only view of one printer: its progress, time left, temperatures and, if you tick **Show the camera**, a camera picture that refreshes every 10 seconds. The link works without the password, for anyone who can reach the Bridge's address, and shows nothing else: no controls, no other printers, no addresses or codes. Like API tokens, a link is shown once when you make it and only its hash is stored. **Revoke** stops it at once, and removing the printer stops it too.
+**Share links**, on the same page, give one person a read-only view of one printer: its progress, time left, temperatures and, if you tick **Show the camera**, a camera picture that refreshes every 10 seconds. The link works without the password, for anyone who can reach the Bridge's address, and shows nothing else: no controls, no other printers, no addresses or codes. Like API tokens, a link is shown once when you make it and only its hash is stored. **Revoke** stops it at once, and removing the printer stops it too. New links stop working after 7 days unless you pick another time (links made on an older version never expire).
 
-To reset a forgotten password, stop the Bridge, run it once with `--reset-password`, then start it again. API tokens are kept. On Windows and macOS, quit from the tray first and run it from a terminal. The result is also saved to `reset-password-result.txt` in the settings folder, and on Windows it appears in a message box, because that build has no console. With Docker: `docker compose stop`, `docker compose run --rm foxtrack-bridge --reset-password`, `docker compose up -d`.
+API tokens need a password first, and a new token is **read** by default: it can read data and `/metrics` (put this one in Prometheus), but cannot change anything or touch the security settings. Make a **full** token only for something that must control printers. **Sign out everywhere** ends every signed-in browser, including 30-day "remember me" ones.
+
+If you put the Bridge behind a tunnel or reverse proxy, expose only `/share/` (and `/i18n/`, `/fonts/`), never the whole dashboard.
+
+To reset a forgotten password, stop the Bridge, run it once with `--reset-password`, then start it again. API tokens are removed with it. On Windows and macOS, quit from the tray first and run it from a terminal. The result is also saved to `reset-password-result.txt` in the settings folder, and on Windows it appears in a message box, because that build has no console. With Docker: `docker compose stop`, `docker compose run --rm foxtrack-bridge --reset-password`, `docker compose up -d`.
 
 </details>
 

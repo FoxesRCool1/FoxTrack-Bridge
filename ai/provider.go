@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -86,6 +88,9 @@ func (s Settings) ResolveBaseURL() (string, error) {
 		if trimmed == "" {
 			return "", fmt.Errorf("the %s provider needs a base URL", s.Preset)
 		}
+		if err := checkBaseScheme(trimmed, s.APIKey != ""); err != nil {
+			return "", err
+		}
 		return trimmed, nil
 	}
 	url, ok := presetBaseURLs[s.Preset]
@@ -93,6 +98,47 @@ func (s Settings) ResolveBaseURL() (string, error) {
 		return "", fmt.Errorf("unknown AI provider %q", s.Preset)
 	}
 	return url, nil
+}
+
+// ErrInsecureBaseURL is the answer for an http:// address that would carry an
+// API key, or that leaves this network.
+var ErrInsecureBaseURL = fmt.Errorf("the base URL must start with https://. http:// is only accepted for a server on this computer or your own network, and only when no API key is set")
+
+// checkBaseScheme allows https anywhere. http is allowed only for a loopback or
+// private address (or a local-looking name: localhost, a single word, .local,
+// .lan, .home.arpa, .internal) and only when no API key would travel with it.
+func checkBaseScheme(raw string, haveKey bool) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("the base URL does not look right: use https://host/v1 or http://localhost:11434/v1")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return nil
+	case "http":
+		if !haveKey && localHost(u.Hostname()) {
+			return nil
+		}
+		return ErrInsecureBaseURL
+	}
+	return fmt.Errorf("the base URL must start with https:// or http://")
+}
+
+func localHost(h string) bool {
+	h = strings.ToLower(strings.TrimSuffix(h, "."))
+	if a, err := netip.ParseAddr(h); err == nil {
+		a = a.Unmap()
+		return a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast()
+	}
+	if h == "localhost" || !strings.Contains(h, ".") {
+		return true
+	}
+	for _, suf := range []string{".localhost", ".local", ".lan", ".internal", ".home.arpa"} {
+		if strings.HasSuffix(h, suf) {
+			return true
+		}
+	}
+	return false
 }
 
 // Message is one turn on the wire. It is a bare map rather than a struct

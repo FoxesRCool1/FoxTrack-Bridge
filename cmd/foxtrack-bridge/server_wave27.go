@@ -85,8 +85,15 @@ func isPlugCommand(command string) bool {
 // runPlugCommand switches a printer's plug. The off guard (printing, paused
 // or hot) lives in the plug package.
 func runPlugCommand(name, command string) error {
+	return runPlugCommandForce(name, command, false)
+}
+
+func runPlugCommandForce(name, command string, force bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
+	if force {
+		return plugs.SetForced(ctx, name, command == "plug_on")
+	}
 	return plugs.Set(ctx, name, command == "plug_on")
 }
 
@@ -282,10 +289,27 @@ func handleVirtualPrinter(w http.ResponseWriter, r *http.Request) {
 		"running":   virtualPrinter.Running(),
 		"connected": connected,
 	}
-	if vp != nil {
-		out["api_key"] = vp.APIKey
-	}
+	// The key is only said to be set; POST /api/virtual-printer/key shows it.
+	out["api_key_set"] = vp != nil && vp.APIKey != ""
 	json.NewEncoder(w).Encode(out)
+}
+
+// handleVirtualPrinterKey answers POST /api/virtual-printer/key with the key,
+// for the dashboard's Show key button. A POST keeps another site from reading
+// it through a plain link or image request.
+func handleVirtualPrinterKey(w http.ResponseWriter, r *http.Request) {
+	jsonHeaders(w)
+	if r.Method != "POST" {
+		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	configMutex.RLock()
+	key := ""
+	if vp := configStore.VirtualPrinter; vp != nil {
+		key = vp.APIKey
+	}
+	configMutex.RUnlock()
+	json.NewEncoder(w).Encode(map[string]string{"api_key": key})
 }
 
 // errPlugNotSet is the plug_off / plug_on answer for a printer without a plug,
@@ -294,8 +318,8 @@ var errPlugNotSet = errors.New("This printer has no smart plug set in the Bridge
 
 // runPlugCommandForFoxTrack is runPlugCommand with the FoxTrack wording for a
 // missing plug.
-func runPlugCommandForFoxTrack(name, command string) error {
-	err := runPlugCommand(name, command)
+func runPlugCommandForFoxTrack(name, command string, force bool) error {
+	err := runPlugCommandForce(name, command, force)
 	if errors.Is(err, plug.ErrNoPlug) {
 		return errPlugNotSet
 	}

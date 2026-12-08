@@ -25,6 +25,9 @@ type Config struct {
 	FoxTrack2APIKey string    `json:"foxtrack2_api_key,omitempty"`
 	Printers        []Printer `json:"printers"`
 	AutoUpdate      bool      `json:"auto_update,omitempty"`
+	// ListenLocalOnly binds the dashboard to 127.0.0.1 only. Off by default
+	// (every interface, as before); takes effect on the next start.
+	ListenLocalOnly bool `json:"listen_local_only,omitempty"`
 	// BambuCloud is the linked Bambu Lab account, if any. Optional and
 	// additive: a config without it keeps loading unchanged.
 	BambuCloud *BambuCloud `json:"bambu_cloud,omitempty"`

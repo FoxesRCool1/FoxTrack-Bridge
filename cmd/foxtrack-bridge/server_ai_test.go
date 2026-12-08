@@ -206,7 +206,7 @@ func TestHandleAISettings_EndpointChangeDropsKey(t *testing.T) {
 	}
 	configMutex.Unlock()
 
-	handleAISettings(httptest.NewRecorder(), jsonPost("/api/ai/settings", `{"enabled":true,"preset":"custom","base_url":"http://192.0.2.1/v1","model":"m"}`))
+	handleAISettings(httptest.NewRecorder(), jsonPost("/api/ai/settings", `{"enabled":true,"preset":"custom","base_url":"https://192.0.2.1/v1","model":"m"}`))
 
 	configMutex.RLock()
 	defer configMutex.RUnlock()
@@ -264,18 +264,16 @@ func TestHandleAIModels_StoredKeyOnlyGoesToItsOwnEndpoint(t *testing.T) {
 		}
 	}
 
-	// Stored for this very server: the fallback still works.
+	// Stored for this very server, which is plain http: the key is never sent
+	// over it (an http address is only for a server with no key).
 	gotAuth = nil
 	configMutex.Lock()
 	configStore.AI = &config.AI{Enabled: true, Preset: "custom", BaseURL: srv.URL + "/v1/", Model: "m", APIKey: secret}
 	configMutex.Unlock()
 	rec := httptest.NewRecorder()
 	handleAIModels(rec, jsonPost("/api/ai/models", `{"preset":"custom","base_url":"`+srv.URL+`/v1"}`))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
-	}
-	if len(gotAuth) == 0 || !strings.Contains(gotAuth[0], secret) {
-		t.Errorf("stored key not used for its own endpoint: %q", gotAuth)
+	if rec.Code == http.StatusOK || len(gotAuth) != 0 {
+		t.Fatalf("a key was sent over plain http: status %d, auth %q", rec.Code, gotAuth)
 	}
 }
 

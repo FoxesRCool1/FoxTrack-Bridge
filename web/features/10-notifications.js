@@ -342,6 +342,11 @@ function nfEditorHtml(ch) {
             + '<button type="button" id="nf-' + key + '-pic" class="switch shrink-0" role="switch" data-act="picture" aria-checked="' + (ch.snapshot ? 'true' : 'false') + '" aria-labelledby="nf-' + key + '-picL"><span class="switch-thumb"></span></button></div>';
     }
 
+    if (ch.kind === 'webhook') {
+        h += '<label class="nf-check mt-4" for="nf-' + key + '-priv"><input type="checkbox" id="nf-' + key + '-priv" data-allow-private' + (ch.allow_private ? ' checked' : '') + '> This address is on my network</label>'
+            + '<p class="mt-1 text-xs text-text-2">Leave this off for a service on the internet. The Bridge then refuses an address on your own network, so a webhook cannot be used to reach other devices here.</p>';
+    }
+
     h += '<p class="nf-result mt-4 text-text-2" role="status" aria-live="polite" data-result></p>';
     h += '<div class="mt-2 flex flex-wrap items-center gap-2">'
         + '<button type="button" class="btn-primary btn-lg" data-act="save">Save</button>'
@@ -372,6 +377,8 @@ function nfRead(card, ch) {
     out.events = [...card.querySelectorAll('[data-ev]')].filter(x => x.checked).map(x => x.dataset.ev);
     const all = card.querySelector('[data-act="all-printers"]');
     out.printers = !all || all.getAttribute('aria-checked') === 'true' ? [] : [...card.querySelectorAll('[data-pr]')].filter(x => x.checked).map(x => x.dataset.pr);
+    const priv = card.querySelector('[data-allow-private]');
+    if (priv) out.allow_private = priv.checked;
     const pic = card.querySelector('[data-act="picture"]');
     out.snapshot = !!pic && pic.getAttribute('aria-checked') === 'true';
     if (ch._clear) {
@@ -384,7 +391,7 @@ function nfRead(card, ch) {
 // nfReq is what the server gets for a channel that is not being edited: the
 // view as it came (no secrets), so blank secrets keep the stored ones.
 function nfReq(c) {
-    return { id: c.id, name: c.name, kind: c.kind, enabled: !!c.enabled, url: c.url, target: c.target, smtp: c.smtp, events: c.events, printers: c.printers, snapshot: !!c.snapshot };
+    return { id: c.id, name: c.name, kind: c.kind, enabled: !!c.enabled, url: c.url, target: c.target, smtp: c.smtp, events: c.events, printers: c.printers, snapshot: !!c.snapshot, allow_private: c.kind === 'webhook' ? !!c.allow_private : undefined };
 }
 
 async function nfPost(channels, extra) {

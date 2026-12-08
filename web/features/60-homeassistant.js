@@ -64,6 +64,14 @@ function haMount(sec) {
     <input id="haDiscPrefix" type="text" class="field field-mono" autocomplete="off" spellcheck="false" placeholder="homeassistant">
 </div>
 
+<div class="mt-5 flex items-start justify-between gap-4">
+    <div class="min-w-0">
+        <p class="text-sm font-medium flex items-center gap-1">Let the broker pause, resume and stop prints ${tip('Adds the pause, resume, stop and light controls in Home Assistant. Anyone who can publish to the broker can then run them, so give the broker a username and password.', 'About commands from the broker')}</p>
+        <p id="haCmdWarn" class="hidden mt-1 text-xs text-warning"></p>
+    </div>
+    <button id="haCommands" type="button" class="switch shrink-0 mt-0.5" role="switch" aria-checked="false" aria-label="Let the broker send commands"><span class="switch-thumb"></span></button>
+</div>
+
 <p id="haError" class="hidden text-xs text-danger mt-4"></p>
 <button id="haRetry" type="button" class="btn-outline btn-lg mt-2 hidden">Try again</button>
 <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
@@ -76,6 +84,8 @@ function haMount(sec) {
     toggle('haEnabled');
     toggle('haSkip');
     toggle('haDiscovery', haShowRows);
+    toggle('haCommands', haShowRows);
+    haEl('haUser').addEventListener('input', haShowRows);
     haEl('haBroker').addEventListener('input', haShowRows);
     haEl('haTest').addEventListener('click', haTest);
     haEl('haSave').addEventListener('click', haSave);
@@ -89,6 +99,10 @@ function haMount(sec) {
 function haShowRows() {
     haEl('haSkipRow').classList.toggle('hidden', !/^\s*(ssl|tls|mqtts):\/\//i.test(haEl('haBroker').value));
     haEl('haDiscRow').classList.toggle('hidden', !getSwitch('haDiscovery'));
+    const warn = haEl('haCmdWarn');
+    const noUser = !haEl('haUser').value.trim();
+    warn.textContent = 'No broker username is set: anyone who can reach the broker could stop your prints. Set a username and password on the broker and here.';
+    warn.classList.toggle('hidden', !(getSwitch('haCommands') && noUser));
 }
 
 function haFill(v) {
@@ -96,6 +110,7 @@ function haFill(v) {
     setSwitch('haEnabled', !!v.enabled);
     setSwitch('haSkip', !!v.skip_cert_check);
     setSwitch('haDiscovery', !!v.discovery);
+    setSwitch('haCommands', v.allow_commands !== false);
     haEl('haBroker').value = v.broker || '';
     haEl('haUser').value = v.username || '';
     haEl('haPass').value = '';
@@ -157,6 +172,7 @@ function haBody() {
         discovery: getSwitch('haDiscovery'),
         discovery_prefix: haEl('haDiscPrefix').value.trim(),
         skip_cert_check: getSwitch('haSkip'),
+        allow_commands: getSwitch('haCommands'),
     };
     const pass = haEl('haPass').value;
     if (pass !== '') body.password = pass;

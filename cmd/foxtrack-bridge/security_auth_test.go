@@ -220,7 +220,7 @@ func TestPasswordLifecycleEndpoints(t *testing.T) {
 }
 
 func TestTokenEndpoints(t *testing.T) {
-	withSecurityConfig(t, nil)
+	withSecurityConfig(t, &config.Security{PasswordHash: "pbkdf2-sha256$1$00$00", SessionKey: "00"})
 	b := bytes.NewReader([]byte(`{"name":"Home Assistant"}`))
 	r := httptest.NewRequest("POST", "/api/security/tokens", b)
 	r.Header.Set("Content-Type", "application/json")

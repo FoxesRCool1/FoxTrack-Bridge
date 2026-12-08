@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -105,6 +106,59 @@ func loopbackClient(r *http.Request) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// framingSnapshot returns a copy of the framing block, nil for a config from
+// before it existed.
+func framingSnapshot() *config.Framing {
+	configMutex.RLock()
+	defer configMutex.RUnlock()
+	if configStore == nil || configStore.Security == nil || configStore.Security.Framing == nil {
+		return nil
+	}
+	cp := *configStore.Security.Framing
+	cp.Allow = append([]string(nil), cp.Allow...)
+	return &cp
+}
+
+// setFramingHeaders says who may frame the dashboard (a click-jacked Stop
+// button) and, with a password, hides its address from other sites.
+//
+//   - Config from before the framing block: unchanged. A password means no
+//     framing at all; no password means no header, so a Home Assistant iframe
+//     keeps working.
+//   - Config with the block (every new one): frame-ancestors 'self' plus the
+//     user's allow list, password or not.
+func setFramingHeaders(h http.Header, passwordSet bool, f *config.Framing) {
+	switch {
+	case f != nil:
+		anc := "'self'"
+		for _, o := range f.Allow {
+			anc += " " + o
+		}
+		h.Set("Content-Security-Policy", "frame-ancestors "+anc)
+		if len(f.Allow) == 0 {
+			h.Set("X-Frame-Options", "SAMEORIGIN")
+		}
+	case passwordSet:
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", "frame-ancestors 'none'")
+	}
+	if passwordSet {
+		h.Set("Referrer-Policy", "no-referrer")
+	}
+}
+
+// cleanFrameOrigin accepts "http(s)://host[:port]" and nothing else, so a
+// stored entry can never add a second CSP directive.
+func cleanFrameOrigin(s string) (string, bool) {
+	s = strings.TrimRight(strings.TrimSpace(s), "/")
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil ||
+		u.Path != "" || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(s, " ;,'\"\r\n") {
+		return "", false
+	}
+	return u.Scheme + "://" + u.Host, true
+}
+
 // requireAuth wraps the whole mux. With no password set it changes nothing,
 // except that backup and restore answer only this computer.
 func requireAuth(next http.Handler) http.Handler {
@@ -112,14 +166,7 @@ func requireAuth(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		sec := securitySnapshot()
-		if sec != nil {
-			// With a password, no other site may frame the dashboard (a
-			// click-jacked Stop button) or learn its address. Without one the
-			// dashboard stays embeddable, as in a Home Assistant iframe panel.
-			h.Set("X-Frame-Options", "DENY")
-			h.Set("Content-Security-Policy", "frame-ancestors 'none'")
-			h.Set("Referrer-Policy", "no-referrer")
-		}
+		setFramingHeaders(h, sec != nil, framingSnapshot())
 		// A backup is the whole setup, and a restore replaces it. With a
 		// password both need the sign-in like any request (not a public path, so
 		// the check below holds); with none, only this computer may use them.
@@ -127,7 +174,15 @@ func requireAuth(next http.Handler) http.Handler {
 			writeErr(w, http.StatusForbidden, "Backup and restore from another device need a dashboard password. Set one in Settings, or use the Bridge on the computer it runs on.")
 			return
 		}
-		if sec == nil || isPublicPath(r.URL.Path) || authorized(r, sec) {
+		if sec == nil || isPublicPath(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if ok, readOnly := authorize(r, sec); ok {
+			if readOnly && !readScopeAllows(r) {
+				writeErr(w, http.StatusForbidden, "This API token is read-only. Create a full token in Settings, Security and sharing to change things.")
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -159,27 +214,51 @@ func requireAuth(next http.Handler) http.Handler {
 
 // authorized accepts a valid session cookie or an API token.
 func authorized(r *http.Request, sec *config.Security) bool {
+	ok, _ := authorize(r, sec)
+	return ok
+}
+
+// authorize is authorized plus whether the caller is only a read-scoped token.
+func authorize(r *http.Request, sec *config.Security) (ok, readOnly bool) {
 	if c, err := r.Cookie(sessionCookie); err == nil && validSession(c.Value, sec, time.Now()) {
-		return true
+		return true, false
 	}
-	if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
-		return tokenValid(strings.TrimSpace(tok), sec)
+	if tok, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); found {
+		t, valid := findToken(strings.TrimSpace(tok), sec)
+		return valid, valid && !t.IsFull()
 	}
-	return false
+	return false, false
 }
 
 func tokenValid(tok string, sec *config.Security) bool {
+	_, ok := findToken(tok, sec)
+	return ok
+}
+
+func findToken(tok string, sec *config.Security) (config.APIToken, bool) {
 	if !strings.HasPrefix(tok, tokenPrefix) {
-		return false
+		return config.APIToken{}, false
 	}
 	want := sha256Hex(tok)
+	var found config.APIToken
 	ok := false
 	for _, t := range sec.Tokens {
 		if subtle.ConstantTimeCompare([]byte(t.Hash), []byte(want)) == 1 {
-			ok = true
+			found, ok = t, true
 		}
 	}
-	return ok
+	return found, ok
+}
+
+// readScopeAllows says whether a read-scoped token may make this request:
+// GET or HEAD, never the security settings or the settings backup (which holds
+// every secret). /metrics is a GET like any other.
+func readScopeAllows(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	p := r.URL.Path
+	return !(p == "/api/security" || strings.HasPrefix(p, "/api/security/") || isConfigTransferPath(p))
 }
 
 // sessionMAC binds a session to its expiry and to the current password: a
@@ -307,7 +386,75 @@ type loginTries struct {
 var (
 	loginMu   sync.Mutex
 	loginByIP = map[string]*loginTries{}
+
+	// Across every address: globalFailMax wrong passwords inside globalFailWindow
+	// pause all sign-ins for globalPause, however many addresses they came from.
+	// A spread-out guesser never trips the per-address lock.
+	globalFails []time.Time
+	globalUntil time.Time
 )
+
+const (
+	globalFailMax    = 30
+	globalFailWindow = 10 * time.Minute
+	globalPause      = time.Minute
+)
+
+// ipKey is the key a sign-in try is counted under: the address itself, or the
+// /64 for IPv6, since one host usually holds a whole /64 and can pick any
+// address in it.
+func ipKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap().WithZone("")
+	if a.Is6() && !a.IsLoopback() { // ::1 stays itself, so loopback is recognised
+		p, err := a.Prefix(64)
+		if err == nil {
+			return p.String()
+		}
+	}
+	return a.String()
+}
+
+// globalWaitLocked is the pause left on all sign-ins, 0 when none. The caller
+// holds loginMu.
+func globalWaitLocked(ip string, now time.Time) time.Duration {
+	// This computer is never paused: a LAN attacker must not be able to lock
+	// the owner out of their own machine.
+	if a, err := netip.ParseAddr(ip); err == nil && a.Unmap().IsLoopback() {
+		return 0
+	}
+	if now.Before(globalUntil) {
+		return globalUntil.Sub(now)
+	}
+	return 0
+}
+
+// countGlobalLocked records one wrong password in the all-address window and
+// starts the pause when it is full.
+func countGlobalLocked(now time.Time) {
+	kept := globalFails[:0]
+	for _, t := range globalFails {
+		if now.Sub(t) < globalFailWindow {
+			kept = append(kept, t)
+		}
+	}
+	globalFails = append(kept, now)
+	if len(globalFails) >= globalFailMax {
+		globalUntil = now.Add(globalPause)
+		globalFails = nil
+	}
+}
+
+// uncountGlobalLocked takes back the newest count (a correct password, or a
+// check that never ran).
+func uncountGlobalLocked() {
+	if n := len(globalFails); n > 0 {
+		globalFails = globalFails[:n-1]
+	}
+}
 
 // clientIP is the address the sign-in throttle counts tries against, and
 // nothing else: it never decides whether a request is trusted (that is
@@ -353,12 +500,14 @@ func lastForwardedFor(lines []string) string {
 }
 
 func loginLockedFor(ip string, now time.Time) time.Duration {
+	ip = ipKey(ip)
 	loginMu.Lock()
 	defer loginMu.Unlock()
+	wait := globalWaitLocked(ip, now)
 	if t := loginByIP[ip]; t != nil && now.Before(t.until) {
-		return t.until.Sub(now)
+		wait = max(wait, t.until.Sub(now))
 	}
-	return 0
+	return wait
 }
 
 // beginLogin is the check before a password is tried: it returns the wait
@@ -366,8 +515,12 @@ func loginLockedFor(ip string, now time.Time) time.Duration {
 // right away, so parallel tries cannot all get past the lock while their
 // slow hashes run. A correct password then clears it (noteLogin ok).
 func beginLogin(ip string, now time.Time) time.Duration {
+	ip = ipKey(ip)
 	loginMu.Lock()
 	defer loginMu.Unlock()
+	if w := globalWaitLocked(ip, now); w > 0 {
+		return w
+	}
 	if t := loginByIP[ip]; t != nil && now.Before(t.until) {
 		return t.until.Sub(now)
 	}
@@ -378,8 +531,10 @@ func beginLogin(ip string, now time.Time) time.Duration {
 // undoLoginTry takes back the try beginLogin counted, for a check that never
 // ran (errSignInBusy): it was not a wrong password.
 func undoLoginTry(ip string) {
+	ip = ipKey(ip)
 	loginMu.Lock()
 	defer loginMu.Unlock()
+	uncountGlobalLocked()
 	t := loginByIP[ip]
 	if t == nil {
 		return
@@ -394,9 +549,13 @@ func undoLoginTry(ip string) {
 }
 
 func noteLogin(ip string, ok bool, now time.Time) {
+	ip = ipKey(ip)
 	loginMu.Lock()
 	defer loginMu.Unlock()
 	if ok {
+		if loginByIP[ip] != nil {
+			uncountGlobalLocked() // the try beginLogin counted was not a wrong one
+		}
 		delete(loginByIP, ip)
 		return
 	}
@@ -410,6 +569,7 @@ func recordFailLocked(ip string, now time.Time) {
 		t = &loginTries{}
 		loginByIP[ip] = t
 	}
+	countGlobalLocked(now)
 	t.fails++
 	if t.fails >= 5 {
 		lock := 30 * time.Second << min(t.fails-5, 5)
@@ -524,6 +684,13 @@ func handleLoginPage(w http.ResponseWriter, r *http.Request) {
 type securityView struct {
 	PasswordSet bool        `json:"password_set"`
 	Tokens      []tokenView `json:"tokens"`
+	// FramingSet is false for a config from before the framing setting: the
+	// old behaviour holds until the user saves a list. FramingAllow is the
+	// origins allowed to frame the dashboard.
+	FramingSet   bool     `json:"framing_set"`
+	FramingAllow []string `json:"framing_allow"`
+	// TokensRevoked is how many tokens a first password just removed.
+	TokensRevoked int `json:"tokens_revoked,omitempty"`
 }
 
 type tokenView struct {
@@ -531,16 +698,25 @@ type tokenView struct {
 	Name      string `json:"name"`
 	Hint      string `json:"hint"`
 	CreatedAt int64  `json:"created_at"`
+	Scope     string `json:"scope"`
 }
 
 func currentSecurityView() securityView {
 	configMutex.RLock()
 	defer configMutex.RUnlock()
-	v := securityView{Tokens: []tokenView{}}
+	v := securityView{Tokens: []tokenView{}, FramingAllow: []string{}}
 	if s := configStore.Security; s != nil {
 		v.PasswordSet = s.PasswordHash != ""
 		for _, t := range s.Tokens {
-			v.Tokens = append(v.Tokens, tokenView{ID: t.ID, Name: t.Name, Hint: t.Hint, CreatedAt: t.CreatedAt})
+			scope := t.Scope
+			if scope == "" {
+				scope = config.ScopeFull
+			}
+			v.Tokens = append(v.Tokens, tokenView{ID: t.ID, Name: t.Name, Hint: t.Hint, CreatedAt: t.CreatedAt, Scope: scope})
+		}
+		if s.Framing != nil {
+			v.FramingSet = true
+			v.FramingAllow = append(v.FramingAllow, s.Framing.Allow...)
 		}
 	}
 	return v
@@ -560,6 +736,8 @@ func handleSecurity(w http.ResponseWriter, r *http.Request) {
 			Current string `json:"current"`
 			New     string `json:"new"`
 			Remove  bool   `json:"remove"`
+			// KeepTokens keeps the API tokens a first password would revoke.
+			KeepTokens bool `json:"keep_tokens"`
 		}
 		if !decodeJSONBody(w, r, &req) {
 			return
@@ -609,6 +787,7 @@ func handleSecurity(w http.ResponseWriter, r *http.Request) {
 			hash = h
 		}
 		var signIn *config.Security
+		revoked := 0
 		err := mutateConfig(func(c *config.Config) error {
 			stored := ""
 			if c.Security != nil {
@@ -623,6 +802,12 @@ func handleSecurity(w http.ResponseWriter, r *http.Request) {
 			if req.Remove {
 				c.Security.PasswordHash, c.Security.SessionKey = "", ""
 				return nil
+			}
+			if prevHash == "" && !req.KeepTokens {
+				// Tokens made while there was no password were never guarded
+				// by one; they must not start working now.
+				revoked = len(c.Security.Tokens)
+				c.Security.Tokens = nil
 			}
 			c.Security.PasswordHash = hash
 			c.Security.SessionKey = randomHex(32) // signs out every other session
@@ -642,11 +827,16 @@ func handleSecurity(w http.ResponseWriter, r *http.Request) {
 		if signIn != nil {
 			setSessionCookie(w, r, signIn, true) // keep this browser signed in
 			log.Printf("[security] dashboard password set")
+			if revoked > 0 {
+				log.Printf("[security] %d API token(s) made before the password were revoked", revoked)
+			}
 		} else {
 			clearSessionCookie(w)
 			log.Printf("[security] dashboard password removed")
 		}
-		json.NewEncoder(w).Encode(currentSecurityView())
+		v := currentSecurityView()
+		v.TokensRevoked = revoked
+		json.NewEncoder(w).Encode(v)
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
@@ -661,9 +851,26 @@ func handleTokens(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodPost && id == "":
 		var req struct {
-			Name string `json:"name"`
+			Name  string `json:"name"`
+			Scope string `json:"scope"`
 		}
 		if !decodeJSONBody(w, r, &req) {
+			return
+		}
+		// A token is a way past the password, so with no password there is
+		// nothing for it to be a key to, and nobody should be handed one that
+		// would start working the day a password is set.
+		if securitySnapshot() == nil {
+			writeErr(w, http.StatusConflict, "Set a dashboard password first. An API token only works once a password is set.")
+			return
+		}
+		scope := config.ScopeRead
+		switch req.Scope {
+		case "", config.ScopeRead:
+		case config.ScopeFull:
+			scope = config.ScopeFull
+		default:
+			writeErr(w, http.StatusBadRequest, `The scope must be "read" or "full".`)
 			return
 		}
 		name := strings.TrimSpace(req.Name)
@@ -677,10 +884,10 @@ func handleTokens(w http.ResponseWriter, r *http.Request) {
 		raw := make([]byte, 32)
 		rand.Read(raw)
 		tok := tokenPrefix + base64.RawURLEncoding.EncodeToString(raw)
-		t := config.APIToken{ID: randomHex(8), Name: name, Hash: sha256Hex(tok), Hint: tok[len(tok)-4:], CreatedAt: time.Now().Unix()}
+		t := config.APIToken{ID: randomHex(8), Name: name, Hash: sha256Hex(tok), Hint: tok[len(tok)-4:], CreatedAt: time.Now().Unix(), Scope: scope}
 		err := mutateConfig(func(c *config.Config) error {
-			if c.Security == nil {
-				c.Security = &config.Security{}
+			if c.Security == nil || c.Security.PasswordHash == "" {
+				return errors.New("Set a dashboard password first. An API token only works once a password is set.")
 			}
 			if len(c.Security.Tokens) >= 50 {
 				return errors.New("There are already 50 tokens. Revoke one first.")
@@ -725,8 +932,94 @@ func handleTokens(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleSignOutEverywhere ends every session, including a 30-day "remember me"
+// cookie on a phone that was lost: a new session key makes every earlier
+// cookie fail, as a password change does. The browser that asked stays in.
+func handleSignOutEverywhere(w http.ResponseWriter, r *http.Request) {
+	jsonHeaders(w)
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if securitySnapshot() == nil {
+		writeErr(w, http.StatusConflict, "There is no dashboard password, so nobody is signed in.")
+		return
+	}
+	var signIn *config.Security
+	err := mutateConfig(func(c *config.Config) error {
+		if c.Security == nil || c.Security.PasswordHash == "" {
+			return errors.New("There is no dashboard password, so nobody is signed in.")
+		}
+		c.Security.SessionKey = randomHex(32)
+		cp := *c.Security
+		signIn = &cp
+		return nil
+	})
+	if err != nil {
+		if signIn == nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+		} else {
+			writeSaveFailed(w, err)
+		}
+		return
+	}
+	setSessionCookie(w, r, signIn, true)
+	log.Printf("[security] every dashboard session was signed out")
+	json.NewEncoder(w).Encode(currentSecurityView())
+}
+
+// handleFraming: POST {allow: ["https://homeassistant.local:8123"]} sets the
+// origins that may frame the dashboard. Saving it also moves a config from
+// before this setting onto the new behaviour (frame-ancestors always sent).
+func handleFraming(w http.ResponseWriter, r *http.Request) {
+	jsonHeaders(w)
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var req struct {
+		Allow []string `json:"allow"`
+	}
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	if len(req.Allow) > 20 {
+		writeErr(w, http.StatusBadRequest, "Keep the list to 20 addresses.")
+		return
+	}
+	var allow []string
+	seen := map[string]bool{}
+	for _, o := range req.Allow {
+		if strings.TrimSpace(o) == "" {
+			continue
+		}
+		c, ok := cleanFrameOrigin(o)
+		if !ok {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("%q is not an address like https://homeassistant.local:8123.", o))
+			return
+		}
+		if !seen[c] {
+			seen[c] = true
+			allow = append(allow, c)
+		}
+	}
+	err := mutateConfig(func(c *config.Config) error {
+		if c.Security == nil {
+			c.Security = &config.Security{}
+		}
+		c.Security.Framing = &config.Framing{Allow: allow}
+		return nil
+	})
+	if err != nil {
+		writeSaveFailed(w, err)
+		return
+	}
+	json.NewEncoder(w).Encode(currentSecurityView())
+}
+
 // resetPasswordFromCLI removes the dashboard password from config.json, for
-// someone locked out. API tokens are kept; they only work with a password.
+// someone locked out. The API tokens go with it: they were made under that
+// password, and a new one must not bring them back.
 func resetPasswordFromCLI() error {
 	cfg, err := config.LoadConfig()
 	if err != nil {
@@ -737,6 +1030,7 @@ func resetPasswordFromCLI() error {
 		return nil
 	}
 	cfg.Security.PasswordHash, cfg.Security.SessionKey = "", ""
+	cfg.Security.Tokens = nil
 	if err := config.SaveConfig(cfg); err != nil {
 		return err
 	}
@@ -750,6 +1044,8 @@ func init() {
 	http.HandleFunc("/api/auth/login", handleAuthLogin)
 	http.HandleFunc("/api/auth/logout", handleAuthLogout)
 	http.HandleFunc("/api/security", handleSecurity)
+	http.HandleFunc("/api/security/signout-all", handleSignOutEverywhere)
+	http.HandleFunc("/api/security/framing", handleFraming)
 	http.HandleFunc("/api/security/tokens", handleTokens)
 	http.HandleFunc("/api/security/tokens/", handleTokens)
 }
