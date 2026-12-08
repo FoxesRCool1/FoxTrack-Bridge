@@ -15,7 +15,7 @@ func enableWindows(exe string) error {
 		return err
 	}
 	defer k.Close()
-	return k.SetStringValue(appName, exe)
+	return k.SetStringValue(appName, windowsCommand(exe))
 }
 
 func disableWindows() error {
@@ -24,15 +24,35 @@ func disableWindows() error {
 		return err
 	}
 	defer k.Close()
-	return k.DeleteValue(appName)
+	if err := k.DeleteValue(appName); err != nil && err != registry.ErrNotExist {
+		return err
+	}
+	return nil
+}
+
+func storedValueWindows() (string, bool) {
+	k, err := registry.OpenKey(registry.CURRENT_USER, regKey, registry.QUERY_VALUE)
+	if err != nil {
+		return "", false
+	}
+	defer k.Close()
+	v, _, err := k.GetStringValue(appName)
+	return v, err == nil
 }
 
 func isEnabledWindows() bool {
-	k, err := registry.OpenKey(registry.CURRENT_USER, regKey, registry.QUERY_VALUE)
-	if err != nil {
-		return false
-	}
-	defer k.Close()
-	_, _, err = k.GetStringValue(appName)
-	return err == nil
+	_, ok := storedValueWindows()
+	return ok
+}
+
+func storedExeWindows() string {
+	v, _ := storedValueWindows()
+	exe, _ := parseWindowsCommand(v)
+	return exe
+}
+
+func storedBackgroundWindows() bool {
+	v, _ := storedValueWindows()
+	_, bg := parseWindowsCommand(v)
+	return bg
 }

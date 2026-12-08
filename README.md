@@ -151,7 +151,7 @@ It also does:
 - **Home Assistant and Grafana.** Each printer as its own device over MQTT, and Prometheus metrics.
 - **An optional dashboard password and API tokens.**
 - **An experimental assistant** that can tell you why a printer is offline or how a print looks, and can watch the camera for failed prints, using an AI provider you choose.
-- **Automatic updates**, a tray app on Windows and macOS, and a headless mode for servers and Raspberry Pi.
+- **Automatic updates** (on by default for new installs, switchable in Settings), a tray app on Windows and macOS that starts hidden at login, and a headless mode for servers and Raspberry Pi.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -191,7 +191,7 @@ docker compose up -d
 docker compose logs foxtrack-bridge   # shows the dashboard address
 ```
 
-Docker Desktop on Windows or macOS: turn on host networking in its settings, or the dashboard will not open.
+Docker Desktop on Windows or macOS: host networking does not reach your network the way it does on Linux, so use the published port instead: remove `network_mode: host` from the compose file, add `ports: ["8080:8080"]`, and add printers by address.
 
 Then open the dashboard. The welcome screen looks for printers on your network: click **Add** next to yours and enter its access code (Bambu Lab) or API key. The Bridge tests the connection before saving and tells you what to fix if it can't sign in.
 
@@ -210,7 +210,21 @@ Then open the dashboard. The welcome screen looks for printers on your network: 
 | Linux ARM64 (Pi 3 or later, Pi Zero 2 W) | `FoxTrack-Bridge-Linux-ARM64` | Headless |
 | Linux ARM32 (ARMv7 or later) | `FoxTrack-Bridge-Linux-ARM32` | Headless |
 
-Each release has a `checksums.txt`. Check a download with `grep <file> checksums.txt | sha256sum -c -` (on macOS, `shasum -a 256 -c -`).
+Each release has a `checksums.txt`. Check a download by looking up its exact line (the Linux file name is also the start of the ARM ones, so match to the end of the line):
+
+```bash
+grep " FoxTrack-Bridge-Linux$" checksums.txt | sha256sum -c -     # macOS: shasum -a 256 -c -
+```
+
+On Windows, compare this with the line in `checksums.txt`:
+
+```powershell
+(Get-FileHash .\FoxTrack-Bridge-Windows.exe -Algorithm SHA256).Hash
+```
+
+**Start at login.** A new install turns **Start at Login** on once and opens the dashboard once; after that the Bridge starts hidden in the tray and never opens a browser by itself. Use **Open Dashboard** in the tray. Existing installs keep their setting. On macOS, move the app to Applications before turning it on. On Windows, if other devices cannot reach the dashboard, allow FoxTrack Bridge through the firewall, and make sure your network is not set to **Public** (Settings, Network, Properties, Private network).
+
+**Linux binary.** `FoxTrack-Bridge-Linux` is statically linked and runs on older distributions.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -386,7 +400,7 @@ Out of the box, anyone on your network can open the dashboard and control your p
 
 **Share links**, on the same page, give one person a read-only view of one printer: its progress, time left, temperatures and, if you tick **Show the camera**, a camera picture that refreshes every 10 seconds. The link works without the password, for anyone who can reach the Bridge's address, and shows nothing else: no controls, no other printers, no addresses or codes. Like API tokens, a link is shown once when you make it and only its hash is stored. **Revoke** stops it at once, and removing the printer stops it too.
 
-To reset a forgotten password, stop the Bridge, run it once with `--reset-password`, then start it again. API tokens are kept. On Windows and macOS, quit from the tray first and run it from a terminal. With Docker: `docker compose stop`, `docker compose run --rm foxtrack-bridge --reset-password`, `docker compose up -d`.
+To reset a forgotten password, stop the Bridge, run it once with `--reset-password`, then start it again. API tokens are kept. On Windows and macOS, quit from the tray first and run it from a terminal. The result is also saved to `reset-password-result.txt` in the settings folder, and on Windows it appears in a message box, because that build has no console. With Docker: `docker compose stop`, `docker compose run --rm foxtrack-bridge --reset-password`, `docker compose up -d`.
 
 </details>
 
@@ -444,6 +458,8 @@ systemctl --user enable --now foxtrack-bridge
 loginctl enable-linger "$(whoami)"   # keep it running after you log out
 ```
 
+`linux/install.sh` runs the `enable-linger` step for you and says whether it worked. `linux/install.sh --system` installs the system service below for your user instead.
+
 As a system service under a dedicated account:
 
 ```bash
@@ -463,7 +479,7 @@ To reach the dashboard from another device, open the port in your firewall (`sud
 <details>
 <summary><b>Docker details</b></summary>
 
-The compose file runs `ghcr.io/foxesrcool1/foxtrack-bridge` with `network_mode: host`, because Bambu discovery relies on SSDP broadcasts that don't cross Docker's default network. With host networking `ports:` is ignored, so set `FOXTRACK_BRIDGE_PORT` to change the port. On Docker Desktop (Windows, macOS), add printers by address if discovery finds nothing. Settings and history live in the `foxtrack-bridge-data` volume.
+The compose file runs `ghcr.io/foxesrcool1/foxtrack-bridge` with `network_mode: host`, because Bambu discovery relies on SSDP broadcasts that don't cross Docker's default network. With host networking `ports:` is ignored, so set `FOXTRACK_BRIDGE_PORT` to change the port. On Docker Desktop (Windows, macOS) host networking does not reach your LAN: publish the port instead (`ports: ["8080:8080"]`, without `network_mode: host`) and add printers by address. Images are built for amd64, arm64 and armv7. Settings and history live in the `foxtrack-bridge-data` volume.
 
 The Bridge can't update itself inside Docker; run `docker compose pull && docker compose up -d`. [docs/docker.md](docs/docker.md) covers building your own image.
 
@@ -547,6 +563,19 @@ Something missing? [Open an issue](https://github.com/FoxesRCool1/FoxTrack-Bridg
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 <a id="contributing"></a>
+
+## 🧹 Uninstall
+
+Nothing is ever deleted for you: the settings folder is renamed (`<folder>.removed-<date>`) so you can bring it back.
+
+- **Windows:** tray icon, **Remove start-at-login and quit**; then delete `FoxTrack-Bridge-Windows.exe`. To set the settings folder (`%AppData%\FoxTrack-Bridge`) aside too, quit the Bridge and run `FoxTrack-Bridge-Windows.exe --uninstall --purge`. That build has no console, so it prints nothing.
+- **macOS:** tray icon, **Remove start-at-login and quit**; then drag the app to the Trash. Optional: `"/Applications/FoxTrack Bridge.app/Contents/MacOS/foxtrack-bridge" --uninstall --purge` renames `~/Library/Application Support/FoxTrack-Bridge`.
+- **Linux and Raspberry Pi:** `linux/install.sh --uninstall` removes the binary, service, drop-in and (if installed) the system service, and reloads systemd. With a manual install, run `foxtrack-bridge --uninstall` (add `--purge` to rename the settings folder without asking) and delete the binary. The cache (timelapse videos, print files) is under `~/.cache/FoxTrack Bridge`.
+- **Docker:** `docker compose down`; add `-v` only if you also want the data volume gone.
+
+Last step: revoke this Bridge's token in FoxTrack under Settings, Integrations, FoxTrack Bridge.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## 🤝 Contributing
 

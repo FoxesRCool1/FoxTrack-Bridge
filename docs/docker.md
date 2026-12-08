@@ -8,11 +8,11 @@ From the repository root:
 
 ```bash
 docker build \
-  --build-arg APP_VERSION=v2.6.6 \
+  --build-arg APP_VERSION=vX.Y.Z \
   -t foxtrack-bridge .
 ```
 
-Use the latest FoxTrack Bridge release tag for `APP_VERSION` when building images for regular server use. The update checker compares this value with the latest GitHub release; branch names, commit hashes, or other non-release values may be reported as older than the current release.
+Replace `vX.Y.Z` with the latest FoxTrack Bridge release tag for `APP_VERSION` when building images for regular server use. The update checker compares this value with the latest GitHub release; branch names, commit hashes, or other non-release values may be reported as older than the current release.
 
 For development builds, pass a unique version string if you want the dashboard to show exactly which image is running:
 
@@ -35,7 +35,7 @@ docker run -d \
 
 Open the dashboard at [http://localhost:8080](http://localhost:8080).
 
-`--network host` lets the Bridge find Bambu printers: their SSDP broadcasts do not cross Docker's default bridge network. It makes `-p` unnecessary; change the port with `-e FOXTRACK_BRIDGE_PORT=9000`. Without it (for example `-p 8080:8080`) the dashboard works, but printers must be added by address. The repository's `docker-compose.yml` sets this up for you. On Docker Desktop (Windows, macOS), turn on host networking in its settings, or the dashboard will not open.
+`--network host` lets the Bridge find Bambu printers: their SSDP broadcasts do not cross Docker's default bridge network. It makes `-p` unnecessary; change the port with `-e FOXTRACK_BRIDGE_PORT=9000`. Without it (for example `-p 8080:8080`) the dashboard works, but printers must be added by address. The repository's `docker-compose.yml` sets this up for you. On Docker Desktop (Windows, macOS) host networking does not reach your LAN: drop `network_mode: host`, publish the port with `-p 8080:8080` and add printers by address.
 
 ## Behind a reverse proxy
 
@@ -52,7 +52,7 @@ Docker can build directly from a GitHub repository:
 
 ```bash
 docker build \
-  --build-arg APP_VERSION=v2.6.6 \
+  --build-arg APP_VERSION=vX.Y.Z \
   -t foxtrack-bridge \
   https://github.com/FoxesRCool1/FoxTrack-Bridge.git#main
 ```
@@ -61,7 +61,7 @@ Replace the repository, branch, and `APP_VERSION` value for your own fork or rel
 
 ## Published images
 
-The Docker workflow builds images for pull requests and publishes multi-platform `linux/amd64` and `linux/arm64` images to GitHub Container Registry on pushes to `main`, on `v*` tags, and on manual workflow runs. Only a `v*` release tag moves `latest` (and the version tags); a push to `main` publishes the `main` tag, for trying unreleased changes.
+The Docker workflow builds images for pull requests and publishes multi-platform `linux/amd64`, `linux/arm64` and `linux/arm/v7` images to GitHub Container Registry on pushes to `main`, on `v*` tags, and on manual workflow runs. Only a `v*` release tag moves `latest` (and the version tags); a push to `main` publishes the `main` tag, for trying unreleased changes.
 
 Images are published as:
 

@@ -85,9 +85,11 @@ var (
 		2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second,
 		30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second,
 	}
-	printCacheDir    = func() string { return filepath.Join(config.ConfigDir(), "print-cache") }
-	printBambuFile   = mqttpkg.PrintProjectFile
-	printKlipperFile = func(ctx context.Context, name, localPath, remoteName string) error {
+	printCacheDir = func() string { return filepath.Join(config.CacheDir(), "print-cache") }
+	// legacyPrintCacheDir is where earlier versions cached files: beside the config.
+	legacyPrintCacheDir = func() string { return filepath.Join(config.ConfigDir(), "print-cache") }
+	printBambuFile      = mqttpkg.PrintProjectFile
+	printKlipperFile    = func(ctx context.Context, name, localPath, remoteName string) error {
 		return lanCtrl.UploadAndPrint(ctx, name, localPath, remoteName)
 	}
 	// printIdleCheck runs before the download, so a busy printer never costs
@@ -444,6 +446,7 @@ func runPrintJob(ctx context.Context, logf func(string, ...interface{}), args ma
 
 	dir := printCacheDir()
 	path := filepath.Join(dir, a.sha256+cacheExt(a.format))
+	seedFromLegacyCache(legacyPrintCacheDir(), dir, path)
 	printJobs.useFile(path, 1)
 	defer func() {
 		pruneCache(dir, path)
@@ -673,5 +676,34 @@ func pruneCache(dir, keep string) {
 			count--
 			total -= f.size
 		}
+	}
+}
+
+// seedFromLegacyCache copies a cached file from the folder an earlier version
+// used into the new cache folder when only the old place has it, so a file
+// already downloaded is not fetched again. The old file is left where it is.
+// The copy is checked against the file's hash by ensureCachedFile.
+func seedFromLegacyCache(oldDir, newDir, newPath string) {
+	if oldDir == "" || oldDir == newDir {
+		return
+	}
+	if _, err := os.Stat(newPath); err == nil {
+		return
+	}
+	src, err := os.Open(filepath.Join(oldDir, filepath.Base(newPath)))
+	if err != nil {
+		return
+	}
+	defer src.Close()
+	if os.MkdirAll(newDir, 0o700) != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(newDir, "seed-*.tmp")
+	if err != nil {
+		return
+	}
+	_, cerr := io.Copy(tmp, src)
+	if tmp.Close() != nil || cerr != nil || os.Rename(tmp.Name(), newPath) != nil {
+		_ = os.Remove(tmp.Name())
 	}
 }

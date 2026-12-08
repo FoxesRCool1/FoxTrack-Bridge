@@ -120,6 +120,7 @@ type session struct {
 // Recorder keeps the pictures of the prints in progress and builds videos.
 type Recorder struct {
 	dir       string
+	fallback  string // older folder finished videos are also read from; never written or pruned
 	ffmpeg    func() string
 	now       func() time.Time
 	maxFrames int
@@ -141,6 +142,11 @@ func New(dir string, ffmpeg func() string) *Recorder {
 		sessions: map[string]*session{}, queued: map[string]bool{}, queue: make(chan string, 1024),
 	}
 }
+
+// SetFallback names an older folder that finished videos are also listed and
+// served from. The recorder never writes to it and the retention clean-up
+// never deletes from it; only a person deleting a video does.
+func (r *Recorder) SetFallback(dir string) { r.fallback = dir }
 
 // Dir is where the recorder stores.
 func (r *Recorder) Dir() string { return r.dir }

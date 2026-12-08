@@ -24,18 +24,56 @@ DESKTOP_PATH="$DESKTOP_DIR/foxtrack-bridge.desktop"
 SERVICE_DIR="$HOME/.config/systemd/user"
 SERVICE_PATH="$SERVICE_DIR/foxtrack-bridge.service"
 CONFIG_DIR="$HOME/.config/FoxTrack-Bridge"
+SYSTEM_BIN_PATH="/usr/local/bin/foxtrack-bridge"
+SYSTEM_UNIT_PATH="/etc/systemd/system/foxtrack-bridge@.service"
+
+# The dashboard port the .desktop entry opens (and the unit runs on). The
+# Bridge has no port setting in its config; it takes --port or the
+# FOXTRACK_BRIDGE_PORT variable, so the installer reads that variable.
+DASHBOARD_PORT="${FOXTRACK_BRIDGE_PORT:-8080}"
+case "$DASHBOARD_PORT" in
+'' | *[!0-9]*) DASHBOARD_PORT=8080 ;;
+esac
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 SRC_ICON="$REPO_ROOT/assets/logo.png"
 SRC_DESKTOP="$REPO_ROOT/linux/foxtrack-bridge.desktop"
 SRC_SERVICE="$REPO_ROOT/linux/foxtrack-bridge-user.service"
+SRC_SYSTEM_SERVICE="$REPO_ROOT/linux/foxtrack-bridge@.service"
 
 info() { printf '%s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 err()  { printf 'error: %s\n' "$*" >&2; }
 
 have_cmd() { command -v "$1" >/dev/null 2>&1; }
+
+# as_root <command...>: run as root, with sudo when this is not root.
+as_root() {
+	if [ "$(id -u)" = 0 ]; then
+		"$@"
+	elif have_cmd sudo; then
+		sudo "$@"
+	else
+		return 1
+	fi
+}
+
+# enable_linger: keep the user's services running after logout and start them
+# at boot, which a Raspberry Pi without a screen needs. Says whether it worked.
+enable_linger() {
+	user=$(id -un)
+	if ! have_cmd loginctl; then
+		warn "loginctl not found; run 'loginctl enable-linger $user' yourself so the Bridge starts at boot"
+		return 1
+	fi
+	if loginctl enable-linger "$user" >/dev/null 2>&1 || as_root loginctl enable-linger "$user" >/dev/null 2>&1; then
+		info "Start at boot: enabled (loginctl enable-linger $user)."
+		return 0
+	fi
+	warn "could not enable start at boot. Run this yourself: sudo loginctl enable-linger $user"
+	return 1
+}
 
 # ask_yes_no <prompt>: default yes. Reads from the terminal even when the
 # script itself is piped in (curl | sh). Returns 1 when nobody can answer.
@@ -74,7 +112,7 @@ show_dashboard_url() {
 # binary. The unit runs on the default port; it does not see this shell's
 # environment.
 start_service() {
-	port=8080
+	port="$DASHBOARD_PORT"
 	was_active=0
 	if systemctl --user is-active --quiet foxtrack-bridge; then
 		was_active=1
@@ -94,7 +132,7 @@ start_service() {
 
 usage() {
 	cat <<EOF
-Usage: linux/install.sh [--yes] [--uninstall]
+Usage: linux/install.sh [--yes] [--system] [--uninstall]
 
 Installs FoxTrack Bridge for the current user only, under \$HOME/.local and
 \$HOME/.config. No sudo is used or required.
@@ -103,9 +141,13 @@ Installs FoxTrack Bridge for the current user only, under \$HOME/.local and
                   user unit, then offer to start it now and at login.
   --yes           Start the service without asking (when systemd user
                   services are available).
-  --uninstall     Remove everything the installer put in place. Your
-                  configuration and print history in
-                  \$HOME/.config/FoxTrack-Bridge are never touched.
+  --system        Install the system service instead: the binary goes to
+                  /usr/local/bin and foxtrack-bridge@.service runs as your
+                  user from boot (uses sudo). A binary there belongs to
+                  root, so in-app updates are not available.
+  --uninstall     Remove everything the installer put in place, user and
+                  system service alike. Your configuration and print history
+                  in \$HOME/.config/FoxTrack-Bridge are never touched.
   -h, --help      Show this help.
 EOF
 }
@@ -187,6 +229,7 @@ fetch_release_assets() {
 	ICON_SRC_PATH="$src_dir/assets/logo.png"
 	DESKTOP_SRC_PATH="$src_dir/linux/foxtrack-bridge.desktop"
 	SERVICE_SRC_PATH="$src_dir/linux/foxtrack-bridge-user.service"
+	SYSTEM_SERVICE_SRC_PATH="$src_dir/linux/foxtrack-bridge@.service"
 
 	if [ ! -f "$ICON_SRC_PATH" ] || [ ! -f "$DESKTOP_SRC_PATH" ] || [ ! -f "$SERVICE_SRC_PATH" ]; then
 		err "release $tag source archive is missing expected packaging files (assets/logo.png, linux/foxtrack-bridge.desktop, or linux/foxtrack-bridge-user.service) - aborting, nothing installed"
@@ -215,6 +258,7 @@ do_install() {
 		ICON_SRC_PATH="$SRC_ICON"
 		DESKTOP_SRC_PATH="$SRC_DESKTOP"
 		SERVICE_SRC_PATH="$SRC_SERVICE"
+		SYSTEM_SERVICE_SRC_PATH="$SRC_SYSTEM_SERVICE"
 	else
 		fetch_release_assets
 	fi
@@ -243,6 +287,11 @@ do_install() {
 		exit 1
 	fi
 
+	if [ "$SYSTEM" = 1 ]; then
+		install_system "$tmp_dir/$asset"
+		return
+	fi
+
 	info "Installing binary..."
 	mkdir -p "$BIN_DIR"
 	cp "$tmp_dir/$asset" "$BIN_PATH.new"
@@ -261,12 +310,18 @@ do_install() {
 	mkdir -p "$ICON_DIR"
 	cp "$ICON_SRC_PATH" "$ICON_PATH"
 	mkdir -p "$DESKTOP_DIR"
-	cp "$DESKTOP_SRC_PATH" "$DESKTOP_PATH"
+	# The desktop entry opens the dashboard on the port the Bridge will use.
+	sed "s#http://localhost:8080#http://localhost:$DASHBOARD_PORT#" "$DESKTOP_SRC_PATH" >"$DESKTOP_PATH"
 	refresh_caches
 
 	info "Installing systemd user unit..."
 	mkdir -p "$SERVICE_DIR"
-	cp "$SERVICE_SRC_PATH" "$SERVICE_PATH"
+	if [ "$DASHBOARD_PORT" = 8080 ]; then
+		cp "$SERVICE_SRC_PATH" "$SERVICE_PATH"
+	else
+		# Keep the chosen port: the unit does not see this shell's environment.
+		sed "s#^\[Service\]#[Service]\nEnvironment=FOXTRACK_BRIDGE_PORT=$DASHBOARD_PORT#" "$SERVICE_SRC_PATH" >"$SERVICE_PATH"
+	fi
 	info "  installed as foxtrack-bridge.service (renamed from foxtrack-bridge-user.service"
 	info "  to avoid clashing with the system template unit foxtrack-bridge@.service)"
 
@@ -277,16 +332,44 @@ do_install() {
 		{ [ "$ASSUME_YES" = 1 ] || ask_yes_no "Start FoxTrack Bridge now and at login?"; } &&
 		start_service; then
 		info ""
-		info "On a headless machine, keep it running after you log out with:"
-		info "  loginctl enable-linger $(id -un)"
+		enable_linger || true
 		return
 	fi
 
-	show_dashboard_url 8080
+	show_dashboard_url "$DASHBOARD_PORT"
 	info ""
 	info "The service was installed but not enabled. To run it on login, run:"
 	info "  systemctl --user enable --now foxtrack-bridge"
 	info "  loginctl enable-linger $(id -un)"
+}
+
+# install_system <binary>: the system-wide setup. Needs root (sudo).
+install_system() {
+	bin="$1"
+	user=$(id -un)
+	if [ "$user" = root ]; then
+		err "run --system as the user the Bridge should run as, not root; sudo is used where needed"
+		exit 1
+	fi
+	if ! have_cmd systemctl; then
+		err "--system needs systemd (systemctl not found)"
+		exit 1
+	fi
+	if [ ! -f "$SYSTEM_SERVICE_SRC_PATH" ]; then
+		err "foxtrack-bridge@.service not found; nothing installed"
+		exit 1
+	fi
+	info "Installing system service (sudo asks for your password if needed)..."
+	as_root install -m 755 "$bin" "$SYSTEM_BIN_PATH" || { err "could not write $SYSTEM_BIN_PATH"; exit 1; }
+	as_root install -m 644 "$SYSTEM_SERVICE_SRC_PATH" "$SYSTEM_UNIT_PATH" || { err "could not write $SYSTEM_UNIT_PATH"; exit 1; }
+	as_root systemctl daemon-reload || warn "daemon-reload failed"
+	if as_root systemctl enable --now "foxtrack-bridge@$user"; then
+		info "Started foxtrack-bridge@$user; it starts at boot and runs as $user."
+	else
+		warn "could not start it; run: sudo systemctl enable --now foxtrack-bridge@$user"
+	fi
+	info "Settings are kept in the home folder of $user. Updates: download a new binary and run this again."
+	show_dashboard_url "$DASHBOARD_PORT"
 }
 
 do_uninstall() {
@@ -301,19 +384,38 @@ do_uninstall() {
 	rm -f "$ICON_PATH"
 	rm -f "$DESKTOP_PATH"
 	rm -f "$SERVICE_PATH"
+	# The Bridge writes a Restart=always drop-in beside the unit; remove it too.
+	rm -rf "$SERVICE_PATH.d"
+	if have_cmd systemctl; then
+		systemctl --user daemon-reload >/dev/null 2>&1 || true
+	fi
+
+	# A system service installed with --system, if there is one.
+	if [ -f "$SYSTEM_UNIT_PATH" ] || [ -f "$SYSTEM_BIN_PATH" ]; then
+		user=$(id -un)
+		info "Removing the system service (sudo asks for your password if needed)..."
+		as_root systemctl disable --now "foxtrack-bridge@$user" >/dev/null 2>&1 || true
+		as_root rm -f "$SYSTEM_UNIT_PATH" "$SYSTEM_BIN_PATH" || warn "could not remove the system files; remove $SYSTEM_UNIT_PATH and $SYSTEM_BIN_PATH yourself"
+		as_root rm -rf "/etc/systemd/system/foxtrack-bridge@$user.service.d" "/etc/systemd/system/foxtrack-bridge@.service.d" >/dev/null 2>&1 || true
+		as_root systemctl daemon-reload >/dev/null 2>&1 || true
+	fi
 	refresh_caches
 
-	info "Removed the binary, icon, desktop entry, and systemd unit."
+	info "Removed the binary, icon, desktop entry, and systemd units."
 	info "Your configuration and print history were left untouched at:"
 	info "  $CONFIG_DIR"
 }
 
 ASSUME_YES=0
+SYSTEM=0
 ACTION=install
 for arg in "$@"; do
 	case "$arg" in
 	--yes)
 		ASSUME_YES=1
+		;;
+	--system)
+		SYSTEM=1
 		;;
 	--uninstall)
 		ACTION=uninstall

@@ -52,6 +52,7 @@ type logWriter struct{ underlying io.Writer }
 func (lw *logWriter) Write(p []byte) (int, error) {
 	line := strings.TrimRight(string(p), "\r\n")
 	if line != "" {
+		observeLogLine(line)
 		logBufMu.Lock()
 		logBuf = append(logBuf, line)
 		if len(logBuf) > 500 {

@@ -30,6 +30,10 @@ func defaultPortFromEnv() (int, error) {
 func resolvePort(args []string, defaultPort int) (int, error) {
 	fs := flag.NewFlagSet("foxtrack-bridge", flag.ContinueOnError)
 	port := fs.Int("port", defaultPort, "port for the dashboard and API to listen on (env FOXTRACK_BRIDGE_PORT)")
+	// Read by parseLaunchFlags; declared here so the parser accepts them.
+	fs.Bool("background", false, "started at login: do not open the browser")
+	fs.Bool("uninstall", false, "remove the start-at-login entry and offer to set the data folder aside, then exit")
+	fs.Bool("purge", false, "with --uninstall: set the data folder aside without asking")
 	if err := fs.Parse(args); err != nil {
 		// flag package already printed the error and usage to fs.Output().
 		return 0, err
@@ -57,6 +61,7 @@ func handleResetPasswordFlag() {
 // (ditto), and exits 1 with its own message on a bad FOXTRACK_BRIDGE_PORT.
 func mustResolvePort() int {
 	handleResetPasswordFlag()
+	handleUninstallFlag()
 	envDefault, err := defaultPortFromEnv()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

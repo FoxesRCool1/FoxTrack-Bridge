@@ -102,6 +102,18 @@ jobs:
 
       # --- GUI builds (systray, CGO enabled) ---
 
+      - name: Windows icon and version info
+        if: matrix.os == 'windows'
+        shell: bash
+        env:
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+        run: |
+          # go-winres wants numeric a.b.c.d; a dev or odd version becomes 0.0.0.0.
+          v="${APP_VERSION#v}"
+          if echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then v="$v.0"; else v="0.0.0.0"; fi
+          go install github.com/tc-hib/go-winres@v0.3.3
+          (cd cmd/foxtrack-bridge && "$(go env GOPATH)/bin/go-winres" make --in winres/winres.json --product-version "$v" --file-version "$v")
+
       - name: Build (Windows GUI)
         if: matrix.os == 'windows'
         env:
@@ -152,6 +164,8 @@ jobs:
             <true/>
             <key>NSHighResolutionCapable</key>
             <true/>
+            <key>NSLocalNetworkUsageDescription</key>
+            <string>FoxTrack Bridge talks to 3D printers on your network.</string>
           </dict>
           </plist>
           PLIST
@@ -166,9 +180,13 @@ jobs:
         env:
           GOOS: linux
           GOARCH: amd64
-          CGO_ENABLED: 1
+          CGO_ENABLED: 0
           APP_VERSION: ${{ steps.version.outputs.app_version }}
-        run: go build -tags headless -ldflags="-s -w -X foxtrack-bridge/version.AppVersion=${APP_VERSION} -X foxtrack-bridge/version.AppBuildVariant=headless" -o FoxTrack-Bridge-Linux ./cmd/foxtrack-bridge
+        run: |
+          go build -tags headless -ldflags="-s -w -X foxtrack-bridge/version.AppVersion=${APP_VERSION} -X foxtrack-bridge/version.AppBuildVariant=headless" -o FoxTrack-Bridge-Linux ./cmd/foxtrack-bridge
+          # A dynamically linked binary needs a recent glibc and fails on older systems.
+          file FoxTrack-Bridge-Linux
+          file FoxTrack-Bridge-Linux | grep -q "statically linked" || { echo "FoxTrack-Bridge-Linux is not statically linked"; exit 1; }
 
       - name: Build (Linux ARM64)
         if: matrix.os == 'linux-arm64'

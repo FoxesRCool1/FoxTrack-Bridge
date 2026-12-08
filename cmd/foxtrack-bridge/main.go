@@ -3,27 +3,44 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
+	"os"
 	"os/exec"
 	"runtime"
+	"time"
 
 	"github.com/getlantern/systray"
 
+	"foxtrack-bridge/config"
 	"foxtrack-bridge/startup"
 )
 
+const trayTooltip = "FoxTrack Bridge: 3D Printer Integration"
+
 func main() {
 	handleResetPasswordFlag()
+	handleUninstallFlag()
 	setupLogging()
 	log.Println(startLine())
 	systray.Run(onReady, onExit)
 }
 
+// trayTooltipText is the tooltip with any current notice added, so a problem
+// shows where the user can see it without a console.
+func trayTooltipText() string {
+	text := trayTooltip
+	for _, n := range currentNotices() {
+		text += "\n" + n.Text
+	}
+	return text
+}
+
 func onReady() {
 	systray.SetIcon(iconBytes)
 	systray.SetTitle("FoxTrack Bridge")
-	systray.SetTooltip("FoxTrack Bridge: 3D Printer Integration")
+	systray.SetTooltip(trayTooltip)
 
 	mOpen := systray.AddMenuItem("Open Dashboard", "Open FoxTrack Bridge in browser")
 	systray.AddSeparator()
@@ -32,7 +49,17 @@ func onReady() {
 	mStartup := systray.AddMenuItem(startupLabel, "Start FoxTrack Bridge automatically at login")
 	systray.AddSeparator()
 
+	mRemove := systray.AddMenuItem("Remove start-at-login and quit", "Turn off Start at Login, then stop the bridge and exit")
 	mQuit := systray.AddMenuItem("Quit FoxTrack Bridge", "Stop the bridge and exit")
+
+	flags := parseLaunchFlags(os.Args[1:])
+	// Decided before the server starts: it may create files that hide a first run.
+	firstRun := config.IsFirstRun()
+	if err := applyLoginPolicy(firstRun, startup.Enable, startup.Refresh); err != nil {
+		setNotice(noticeStartup, "Could not set up Start at Login: "+err.Error())
+	}
+	mStartup.SetTitle(startupMenuLabel())
+	systray.SetTooltip(trayTooltipText())
 
 	port := mustResolvePort()
 	dashboardURL := fmt.Sprintf("http://localhost:%d", port)
@@ -50,17 +77,39 @@ func onReady() {
 		}
 	}()
 
-	// Open the browser once the dashboard answers. A Bridge that could not
-	// open its port says why in the tray instead; Quit still works.
+	// Open the browser once the dashboard answers, but only on the first start
+	// of a new install and never for a login start. A Bridge that could not
+	// open its port says why in the tray instead; Quit still works. A second
+	// copy started while one runs opens the running dashboard and leaves.
 	go func() {
 		select {
 		case <-listening:
-			openBrowser(dashboardURL)
+			if firstRun {
+				_ = config.MarkFirstRunDone()
+			}
+			if shouldOpenBrowser(firstRun, flags.background) {
+				openBrowser(dashboardURL)
+			}
 		case err := <-failed:
+			var pe portError
+			if errors.As(err, &pe) && bridgeRunningAt(port) {
+				if !flags.background {
+					openBrowser(dashboardURL)
+				}
+				systray.Quit()
+				return
+			}
 			systray.SetTitle("FoxTrack Bridge: not running")
 			systray.SetTooltip(err.Error())
 			mOpen.SetTitle(err.Error())
 			mOpen.Disable()
+		}
+	}()
+
+	// The tooltip follows the notices (a login-entry error, Local Network).
+	go func() {
+		for range time.Tick(15 * time.Second) {
+			systray.SetTooltip(trayTooltipText())
 		}
 	}()
 
@@ -71,16 +120,27 @@ func onReady() {
 				openBrowser(dashboardURL)
 
 			case <-mStartup.ClickedCh:
+				var err error
 				if startup.IsEnabled() {
-					_ = startup.Disable()
-					mStartup.SetTitle("Enable: Start at Login")
-				} else {
-					if err := startup.Enable(); err != nil {
-						fmt.Printf("Could not enable startup: %v\n", err)
-					} else {
-						mStartup.SetTitle("Disable: Start at Login")
+					if err = startup.Disable(); err != nil {
+						setNotice(noticeStartup, "Could not turn off Start at Login: "+err.Error())
 					}
+				} else if err = startup.Enable(); err != nil {
+					setNotice(noticeStartup, "Could not turn on Start at Login: "+err.Error())
 				}
+				if err == nil {
+					clearNotice(noticeStartup)
+				}
+				mStartup.SetTitle(startupMenuLabel())
+				systray.SetTooltip(trayTooltipText())
+
+			case <-mRemove.ClickedCh:
+				if err := startup.RemoveAll(); err != nil {
+					setNotice(noticeStartup, "Could not remove Start at Login: "+err.Error())
+					systray.SetTooltip(trayTooltipText())
+					continue
+				}
+				systray.Quit()
 
 			case <-mQuit.ClickedCh:
 				systray.Quit()

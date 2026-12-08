@@ -974,6 +974,8 @@
 
                 <!-- General -->
                 <div data-settings-tab="general" class="hidden space-y-4">
+                    <!-- Filled from /api/notices: start-at-login errors, macOS Local Network. -->
+                    <div id="bridgeNotices" class="hidden space-y-2" role="status"></div>
                     <section class="rounded-lg border border-border bg-panel p-6">
                         <h2 class="font-heading text-xl font-medium leading-tight">General</h2>
                         <div class="mt-5 space-y-5">
@@ -1779,6 +1781,26 @@ function showSettingsTab(tab) {
     }
     document.querySelectorAll('[data-settings-tab]').forEach(el => el.classList.toggle('hidden', el.dataset.settingsTab !== tab));
     renderSettingsNav();
+    if (tab === 'general') loadBridgeNotices();
+}
+
+// Notices the Bridge itself raised: a failed Start at Login change, or macOS
+// refusing Local Network access. They clear when the cause goes away.
+async function loadBridgeNotices() {
+    const box = document.getElementById('bridgeNotices');
+    if (!box) return;
+    let list = [];
+    try {
+        const r = await apiFetch('/api/notices');
+        list = (r && r.notices) || [];
+    } catch (_) { /* the Bridge may be starting; try again next time */ }
+    box.replaceChildren(...list.map(n => {
+        const p = document.createElement('p');
+        p.className = 'rounded-lg border border-border bg-panel p-4 text-sm text-danger';
+        p.textContent = n.text;
+        return p;
+    }));
+    box.classList.toggle('hidden', list.length === 0);
 }
 
 function toggleAdvancedMode() {

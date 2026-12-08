@@ -690,8 +690,11 @@ func addrRank(ip net.IP) int {
 
 // virtualIface reports container and VM bridges: no printer or phone is behind them.
 func virtualIface(name string) bool {
-	for _, prefix := range []string{"docker", "br-", "veth", "virbr", "cni", "flannel", "podman", "lxc", "lxd", "vmnet", "vboxnet"} {
-		if strings.HasPrefix(name, prefix) {
+	for _, prefix := range []string{"docker", "br-", "veth", "virbr", "cni", "flannel", "podman", "lxc", "lxd", "vmnet", "vboxnet",
+		// Windows Hyper-V/WSL switches and VPN or overlay adapters (Tailscale,
+		// ZeroTier, macOS utun tunnels) carry no printers; scanning them is slow.
+		"vethernet", "wsl", "tailscale", "zerotier", "utun"} {
+		if strings.HasPrefix(strings.ToLower(name), prefix) {
 			return true
 		}
 	}

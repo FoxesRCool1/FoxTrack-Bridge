@@ -733,14 +733,14 @@ func resetPasswordFromCLI() error {
 		return err
 	}
 	if cfg.Security == nil || cfg.Security.PasswordHash == "" {
-		fmt.Println("No dashboard password is set.")
+		reportResetResult("No dashboard password is set.")
 		return nil
 	}
 	cfg.Security.PasswordHash, cfg.Security.SessionKey = "", ""
 	if err := config.SaveConfig(cfg); err != nil {
 		return err
 	}
-	fmt.Println("The dashboard password was removed. Start the Bridge again (stop it first if it is running) and set a new one in Settings, Security and sharing.")
+	reportResetResult("The dashboard password was removed. Start the Bridge again (stop it first if it is running) and set a new one in Settings, Security and sharing.")
 	return nil
 }
 
