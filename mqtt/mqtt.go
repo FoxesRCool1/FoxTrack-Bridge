@@ -872,12 +872,7 @@ func ConnectPrinter(p Printer) {
 			if lostAt.IsZero() || GetPrinterState(p.Name).Status != "disconnected" {
 				lostAt = time.Now() // a fresh outage, not another failed retry of one
 			}
-			UpdatePrinterState(p.Name, TelemetryData{
-				Status:    "disconnected",
-				PrinterID: p.Name,
-				Timestamp: time.Now().Unix(),
-				Error:     connectProblem(p.IP, err),
-			})
+			UpdatePrinterState(p.Name, disconnectedTelemetry(p.Name, connectProblem(p.IP, err)))
 			// The Bridge is up and this printer is not: tell FoxTrack once the
 			// outage is more than a blip.
 			if time.Since(lostAt) >= offlineGrace {
@@ -962,11 +957,7 @@ func connectAndListen(p Printer, stop <-chan struct{}) error {
 	subscribedAt := time.Now()
 	clearControlBlocked(p.Name) // a new session: the printer may have been set up since
 
-	UpdatePrinterState(p.Name, TelemetryData{
-		Status:    "connected",
-		PrinterID: p.Name,
-		Timestamp: time.Now().Unix(),
-	})
+	UpdatePrinterState(p.Name, connectedTelemetry(p.Name))
 
 	requestTopic := fmt.Sprintf("device/%s/request", p.Serial)
 	sendPushall(client, p.Name, requestTopic)

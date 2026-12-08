@@ -114,7 +114,10 @@ func dispatchNotification(e events.Event) {
 	if n == nil || len(n.Channels) == 0 {
 		return
 	}
-	if !e.Kind.Urgent() && notify.Quiet(n, time.Now()) {
+	if !e.Rings() {
+		return // a common or info alarm never rings
+	}
+	if !e.Urgent() && notify.Quiet(n, time.Now()) {
 		return
 	}
 	var chans []config.NotifyChannel
@@ -202,6 +205,8 @@ type notifyView struct {
 	QuietStart        string              `json:"quiet_start"`
 	QuietEnd          string              `json:"quiet_end"`
 	AlmostDoneMinutes int                 `json:"almost_done_minutes"`
+	BridgeTime        string              `json:"bridge_time"` // "14:05" on the Bridge's clock, for the quiet-hours line
+	BridgeZone        string              `json:"bridge_zone"`
 	Services          []notify.Service    `json:"services"`
 	Events            []notifyEventInfo   `json:"events"`
 	FoxTrackAlerts    map[string][]string `json:"foxtrack_alerts"`
@@ -217,6 +222,8 @@ func redactNotifications(n *config.Notifications) notifyView {
 	for _, k := range events.All {
 		v.Events = append(v.Events, notifyEventInfo{string(k), notify.Labels[k], isDefault[k]})
 	}
+	now := time.Now()
+	v.BridgeTime, v.BridgeZone = now.Format("15:04"), now.Location().String()
 	if n == nil {
 		return v
 	}

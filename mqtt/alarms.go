@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"foxtrack-bridge/webhook"
 )
@@ -106,11 +107,7 @@ func mergeAlarms(prev []webhook.RelayAlarm, payload []byte) []webhook.RelayAlarm
 	}
 	if probe.Print.PrintError != nil {
 		if v := int64(*probe.Print.PrintError); v != 0 {
-			severity := webhook.AlarmSerious
-			if userCancelCode(v) {
-				severity = webhook.AlarmInfo // the user's own stop: a note, not a fault
-			}
-			out = append(out, webhook.CodeAlarm(webhook.AlarmSourcePrintError, PrintErrorCode(v), severity, printErrorText(v)))
+			out = append(out, webhook.CodeAlarm(webhook.AlarmSourcePrintError, PrintErrorCode(v), PrintErrorSeverity(v), printErrorText(v)))
 		}
 	}
 	if probe.Print.HMS != nil {
@@ -122,6 +119,62 @@ func mergeAlarms(prev []webhook.RelayAlarm, payload []byte) []webhook.RelayAlarm
 		}
 	}
 	return out
+}
+
+// disconnectedTelemetry is the state of a printer whose link dropped. Its
+// alarms carry over from the last state: the printer reports hms and
+// print_error only when they change, so the first report after a reconnect
+// usually has neither. Starting from an empty list would send [] (all clear)
+// to FoxTrack and raise the alarm again later.
+func disconnectedTelemetry(name, problem string) TelemetryData {
+	return TelemetryData{
+		Status:    "disconnected",
+		PrinterID: name,
+		Timestamp: time.Now().Unix(),
+		Error:     problem,
+		Alarms:    GetPrinterState(name).Alarms,
+	}
+}
+
+// connectedTelemetry is the state between a new subscription and the first
+// report. The alarms are not wiped: that report may carry no hms or
+// print_error key, and an empty list would read as an all-clear.
+func connectedTelemetry(name string) TelemetryData {
+	return TelemetryData{
+		Status:    "connected",
+		PrinterID: name,
+		Timestamp: time.Now().Unix(),
+		Alarms:    GetPrinterState(name).Alarms,
+	}
+}
+
+// PrintErrorSeverity is the shared severity table for print_error codes
+// (testdata/alarm_severity.json, identical to FoxTrack's copy). The first
+// rule that matches wins:
+//
+//	0300_400C, 0500_400E  info     the user canceled the task
+//	0300_8001, 0300_8013  info     paused by the user, or a pause in the file
+//	0300_8003, 0300_8004  serious  spaghetti, filament runout: waits for a person
+//	XXXX_4XXX             serious  the job stopped
+//	XXXX_8XXX             common   print paused, needs attention
+//	XXXX_CXXX             info     a prompt or notice
+//	anything else         serious
+func PrintErrorSeverity(v int64) string {
+	switch uint32(v) {
+	case 0x0300400C, 0x0500400E, 0x03008001, 0x03008013:
+		return webhook.AlarmInfo
+	case 0x03008003, 0x03008004:
+		return webhook.AlarmSerious
+	}
+	switch (uint32(v) >> 12) & 0xF {
+	case 0x4:
+		return webhook.AlarmSerious
+	case 0x8:
+		return webhook.AlarmCommon
+	case 0xC:
+		return webhook.AlarmInfo
+	}
+	return webhook.AlarmSerious
 }
 
 // userCancelCode reports a print_error that means the user stopped the print:

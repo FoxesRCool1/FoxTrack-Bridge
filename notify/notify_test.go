@@ -910,3 +910,53 @@ func TestWantsClearedFollowsAlarm(t *testing.T) {
 		t.Fatal("cleared: passes quiet hours, quietly")
 	}
 }
+
+// Quiet hours follow a named zone with no system tzdata: the binary carries
+// its own (time/tzdata), as the Alpine image needs.
+func TestQuietHours_NamedZoneWithoutSystemTzdata(t *testing.T) {
+	t.Setenv("ZONEINFO", "/nonexistent/zoneinfo.zip")
+	loc, err := time.LoadLocation("Pacific/Auckland")
+	if err != nil {
+		t.Fatalf("zone database missing from the binary: %v", err)
+	}
+	n := &config.Notifications{QuietStart: "22:00", QuietEnd: "07:00"}
+	// 23:30 in Auckland is 10:30 UTC: quiet there, not in UTC.
+	at := time.Date(2026, 6, 1, 23, 30, 0, 0, loc)
+	if !Quiet(n, at) {
+		t.Fatal("23:30 Auckland must be quiet")
+	}
+	if Quiet(n, at.UTC()) {
+		t.Fatal("10:30 UTC must not be quiet")
+	}
+}
+
+// One message per failure: the fault that stopped the print is in the
+// "Print failed" message, and a pause carries its alarm.
+func TestCompose_FailedAndPausedCarryAlarms(t *testing.T) {
+	as := []events.Alarm{{Code: "0300_4000", Message: "Nozzle clogged", Severity: "serious"}}
+	failed := Compose(events.Event{Kind: events.PrintFailed, Printer: "Fox", File: "a.3mf", Alarms: as})
+	if failed.Title != "Print failed: Fox" && failed.Title != "Print failed" {
+		t.Fatalf("title %q", failed.Title)
+	}
+	if !strings.Contains(failed.Plain(), "Nozzle clogged (code 0300_4000)") {
+		t.Fatalf("failed message lacks the alarm line:\n%s", failed.Plain())
+	}
+	paused := Compose(events.Event{Kind: events.PrintPaused, Printer: "Fox", Alarms: as})
+	if !strings.Contains(paused.Plain(), "Nozzle clogged (code 0300_4000)") {
+		t.Fatalf("paused message lacks the alarm line:\n%s", paused.Plain())
+	}
+}
+
+// A pause that carries a serious alarm goes to a channel that listens to
+// printer errors only, and is loud and urgent.
+func TestWants_PausedCarryingAlarmFollowsPrinterError(t *testing.T) {
+	ch := config.NotifyChannel{Enabled: true, Events: []string{string(events.PrinterError)}}
+	with := events.Event{Kind: events.PrintPaused, Alarms: []events.Alarm{{Severity: "serious"}}}
+	without := events.Event{Kind: events.PrintPaused}
+	if !Wants(ch, with) || Wants(ch, without) {
+		t.Fatal("pause with an alert alarm must follow the printer-error switch; a plain pause must not")
+	}
+	if !with.Urgent() || !with.Loud() || without.Urgent() || without.Loud() {
+		t.Fatal("urgent and loud only with the alarm")
+	}
+}

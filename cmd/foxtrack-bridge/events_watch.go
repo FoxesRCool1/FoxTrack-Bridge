@@ -36,6 +36,11 @@ const (
 	offlineAgainAfter = 15 * time.Minute
 	offlineFlapWindow = 30 * time.Minute
 	maxAlarmsPerEvent = 20
+	// alarmWaitBeforeAlert is the shared policy's wait_seconds_before_alert
+	// for the Bridge (mqtt/testdata/alarm_severity.json): a serious alarm rings
+	// only if it is still there after this long. Most clear on their own. A
+	// fatal one rings at once. One that goes first is never mentioned.
+	alarmWaitBeforeAlert = 90 * time.Second
 )
 
 type watchState struct {
@@ -44,6 +49,7 @@ type watchState struct {
 	file      string
 	alarms    map[string]bool // every alarm in the last report
 	told      map[string]*alarmNote
+	pending   map[string]*pendingAlarm // serious alarms waiting out alarmWaitBeforeAlert
 	lostSince time.Time
 	offline   bool      // PrinterOffline was sent
 	backAt    time.Time // when the last PrinterOnline was sent
@@ -60,6 +66,16 @@ type alarmNote struct {
 	goneSince time.Time // zero while it is in the report
 	clearedAt time.Time // last "cleared" sent
 	open      bool
+	// quiet: the alarm went out inside a print message (paused or failed), so
+	// it closes without a "cleared" of its own.
+	quiet bool
+}
+
+// pendingAlarm is a serious alarm seen but not yet old enough to ring.
+type pendingAlarm struct {
+	alarm     events.Alarm
+	firstSeen time.Time
+	goneSince time.Time // zero while it is in the report
 }
 
 var (
@@ -138,7 +154,7 @@ func diffState(p config.Printer, s *mqttpkg.TelemetryData, now time.Time) []even
 		if s.Status == "connected" || s.Status == "disconnected" || s.Status == "" {
 			return nil
 		}
-		w = &watchState{status: s.Status, inPrint: mqttpkg.InPrint(s.Status), file: s.FileName, alarms: alarmCodes(s.Alarms), told: map[string]*alarmNote{}}
+		w = &watchState{status: s.Status, inPrint: mqttpkg.InPrint(s.Status), file: s.FileName, alarms: alarmCodes(s.Alarms), told: map[string]*alarmNote{}, pending: map[string]*pendingAlarm{}}
 		watched[p.Name] = w
 		return nil
 	}
@@ -193,6 +209,7 @@ func diffState(p config.Printer, s *mqttpkg.TelemetryData, now time.Time) []even
 	if s.FileName != "" {
 		w.file = s.FileName
 	}
+	pausedAt := -1 // index of this poll's PrintPaused event
 	switch {
 	case s.Status == "printing" && !w.inPrint:
 		w.inPrint = true
@@ -200,6 +217,7 @@ func diffState(p config.Printer, s *mqttpkg.TelemetryData, now time.Time) []even
 		emit(events.PrintStarted, nil)
 	case s.Status == "paused" && prev == "printing":
 		emit(events.PrintPaused, func(e *events.Event) { e.Message = firstAlarmText(s.Alarms) })
+		pausedAt = len(out) - 1
 	case s.Status == "printing" && prev == "paused":
 		emit(events.PrintResumed, nil)
 	case mqttpkg.Settled(s.Status):
@@ -216,9 +234,16 @@ func diffState(p config.Printer, s *mqttpkg.TelemetryData, now time.Time) []even
 		emit(events.PrintAlmostDone, nil)
 	}
 
-	// Alarms: everything new in this report goes out as one message, and so
-	// does everything that has cleared. Info-level ones are status chatter.
-	if news := w.newAlarms(s.Alarms, now); len(news) > 0 {
+	// Alarms: only fatal and serious ones ring (the rest stay on the dashboard,
+	// in MQTT and in metrics). A fatal one rings at once, a serious one once it
+	// has lasted alarmWaitBeforeAlert. Everything due in this report goes out as
+	// one message, and so does everything that has cleared. A pause in this
+	// same poll takes the alarms into its own message instead.
+	news := w.newAlarms(s.Alarms, now, pausedAt >= 0)
+	switch {
+	case len(news) > 0 && pausedAt >= 0:
+		setAlarms(&out[pausedAt], news)
+	case len(news) > 0:
 		emit(events.PrinterError, func(e *events.Event) { setAlarms(e, news) })
 	}
 	if gone := w.clearedAlarms(s.Alarms, now); len(gone) > 0 {
@@ -228,19 +253,28 @@ func diffState(p config.Printer, s *mqttpkg.TelemetryData, now time.Time) []even
 	return out
 }
 
-// newAlarms returns the alarms the user has not been told about: new in this
-// report, not info, and not an open one coming back after a flicker. An alarm
-// that was reported cleared and comes back is news again.
-func (w *watchState) newAlarms(as []webhook.RelayAlarm, now time.Time) []events.Alarm {
+// newAlarms returns the alarms that are due to ring now: fatal ones the first
+// time they show, serious ones once they have stayed for alarmWaitBeforeAlert
+// (at once when force is set, for a message that is going out anyway). Common
+// and info alarms never ring. An alarm that is gone before its wait is over
+// is forgotten without a word. One already told about and still open does not
+// ring again, and an alarm that was reported cleared and comes back is news.
+func (w *watchState) newAlarms(as []webhook.RelayAlarm, now time.Time, force bool) []events.Alarm {
 	var out []events.Alarm
+	present := map[string]bool{}
 	for _, a := range as {
 		key := alarmKey(a)
+		present[key] = true
 		if n := w.told[key]; n != nil && n.open {
 			n.goneSince = time.Time{}
 			continue
 		}
-		if w.alarms[key] || a.Severity == webhook.AlarmInfo {
-			continue // in the last report too (seeded at start), or info
+		if !events.AlertSeverity(a.Severity) {
+			continue
+		}
+		pend := w.pending[key]
+		if w.alarms[key] && pend == nil {
+			continue // in the last report too (seeded at start)
 		}
 		ea := events.Alarm{Severity: a.Severity}
 		if a.Code != nil {
@@ -249,13 +283,72 @@ func (w *watchState) newAlarms(as []webhook.RelayAlarm, now time.Time) []events.
 		if a.Message != nil {
 			ea.Message = *a.Message
 		}
+		if a.Severity != webhook.AlarmFatal && !force {
+			if pend == nil {
+				pend = &pendingAlarm{alarm: ea, firstSeen: now}
+				w.pending[key] = pend
+			}
+			pend.goneSince = time.Time{}
+			if now.Sub(pend.firstSeen) < alarmWaitBeforeAlert {
+				continue
+			}
+		}
+		delete(w.pending, key)
 		n := w.told[key]
 		if n == nil {
 			n = &alarmNote{}
 			w.told[key] = n
 		}
-		n.alarm, n.firstSeen, n.goneSince, n.open = ea, now, time.Time{}, true
+		n.alarm, n.firstSeen, n.goneSince, n.open, n.quiet = ea, now, time.Time{}, true, false
 		out = append(out, ea)
+	}
+	// An alarm gone before its wait is over is forgotten without a word, but
+	// only once it has stayed away for alarmClearAfter: one that keeps coming
+	// back in short spells keeps its first-seen time and rings once.
+	for key, pend := range w.pending {
+		if present[key] {
+			continue
+		}
+		if pend.goneSince.IsZero() {
+			pend.goneSince = now
+		}
+		if now.Sub(pend.goneSince) >= alarmClearAfter {
+			delete(w.pending, key)
+		}
+	}
+	return out
+}
+
+// absorbForEnd takes the fatal and serious alarms a printer has right now into
+// the "print failed" message that is about to go out, so they do not ring a
+// second time. It returns them for that message.
+func absorbForEnd(name string, as []webhook.RelayAlarm, now time.Time) []events.Alarm {
+	watchMu.Lock()
+	defer watchMu.Unlock()
+	w := watched[name]
+	var out []events.Alarm
+	for _, a := range as {
+		if !events.AlertSeverity(a.Severity) {
+			continue
+		}
+		ea := events.Alarm{Severity: a.Severity}
+		if a.Code != nil {
+			ea.Code = *a.Code
+		}
+		if a.Message != nil {
+			ea.Message = *a.Message
+		}
+		key := alarmKey(a)
+		if w == nil {
+			out = append(out, ea)
+			continue
+		}
+		if n := w.told[key]; n != nil && n.open {
+			continue // already rung on its own: not listed twice
+		}
+		out = append(out, ea)
+		delete(w.pending, key)
+		w.told[key] = &alarmNote{alarm: ea, firstSeen: now, open: true, quiet: true}
 	}
 	return out
 }
@@ -283,6 +376,9 @@ func (w *watchState) clearedAlarms(as []webhook.RelayAlarm, now time.Time) []eve
 			continue
 		}
 		n.open, n.clearedAt = false, now
+		if n.quiet {
+			continue // it went out inside a print message: no all-clear
+		}
 		a := n.alarm
 		a.Lasted = n.goneSince.Sub(n.firstSeen)
 		out = append(out, a)
@@ -352,10 +448,22 @@ func publishPrintEnd(r history.Record) {
 		model = s.PrinterModel
 	}
 	rec := r
-	events.Publish(events.Event{
+	ev := events.Event{
 		Kind: k, PrinterID: p.ID, Printer: r.PrinterName, Model: model, File: r.FileName,
 		Progress: r.PercentAtEnd, Record: &rec,
-	})
+	}
+	if k == events.PrintFailed {
+		// One message per failure: the fault that stopped the print goes in
+		// the "Print failed" message, not in an alarm message of its own.
+		var live []webhook.RelayAlarm
+		if s, ok := liveStates()[r.PrinterName]; ok && s != nil {
+			live = s.Alarms
+		}
+		if as := absorbForEnd(r.PrinterName, live, time.Now()); len(as) > 0 {
+			setAlarms(&ev, as)
+		}
+	}
+	events.Publish(ev)
 }
 
 // printerByName returns a copy of the named printer's config.

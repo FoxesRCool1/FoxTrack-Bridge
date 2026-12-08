@@ -463,7 +463,7 @@ var ntfyTags = map[events.Kind]string{
 
 func sendNtfy(ctx context.Context, ch config.NotifyChannel, m Message) error {
 	prio := "default"
-	if m.Event.Kind.Loud() {
+	if m.Event.Loud() {
 		prio = "high"
 	} else if m.Event.Kind.Silent() {
 		prio = "low"
@@ -517,7 +517,7 @@ func sendPushover(ctx context.Context, ch config.NotifyChannel, m Message) error
 	if m.Event.Time.IsZero() {
 		delete(fields, "timestamp")
 	}
-	if m.Event.Kind.Loud() {
+	if m.Event.Loud() {
 		fields["priority"] = "1"
 	} else if m.Event.Kind.Silent() {
 		fields["priority"] = "-1" // no sound or vibration
@@ -561,7 +561,7 @@ func sendPushover(ctx context.Context, ch config.NotifyChannel, m Message) error
 
 func sendGotify(ctx context.Context, ch config.NotifyChannel, m Message) error {
 	prio := 5
-	if m.Event.Kind.Loud() {
+	if m.Event.Loud() {
 		prio = 8
 	} else if m.Event.Kind.Silent() {
 		prio = 2 // Gotify's Android app shows 1-3 without a sound

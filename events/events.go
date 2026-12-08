@@ -56,6 +56,61 @@ func (k Kind) Urgent() bool {
 	return k == PrintFailed || k == PrintFailureSuspected || k == PrinterError || k == PrinterAlarmCleared || k == Test
 }
 
+// AlertSeverity reports whether an alarm of this severity may ring: only
+// fatal and serious do (the shared policy, mqtt/testdata/alarm_severity.json).
+// Common and info alarms stay on the dashboard, in MQTT and in metrics.
+func AlertSeverity(s string) bool { return s == "fatal" || s == "serious" }
+
+// Rings reports whether the event may reach a notification channel. Every
+// kind but PrinterError and PrinterAlarmCleared always may; those two only
+// when an alarm in them is fatal or serious. An event that names no severity
+// at all is let through.
+func (e Event) Rings() bool {
+	if e.Kind != PrinterError && e.Kind != PrinterAlarmCleared {
+		return true
+	}
+	seen := false
+	if e.Severity != "" {
+		seen = true
+		if AlertSeverity(e.Severity) {
+			return true
+		}
+	}
+	for _, a := range e.Alarms {
+		seen = true
+		if AlertSeverity(a.Severity) {
+			return true
+		}
+	}
+	return !seen
+}
+
+// Urgent reports whether the event gets through quiet hours: the Kind's own
+// answer, except that an alarm event needs a fatal or serious alarm.
+func (e Event) Urgent() bool {
+	return (e.Kind.Urgent() && e.Rings()) || e.CarriesAlert()
+}
+
+// CarriesAlert reports a pause or failure message that has a fatal or serious
+// alarm folded into it (one message per failure). It is as urgent and loud as
+// the alarm message it replaces, and goes to a channel that listens to either.
+func (e Event) CarriesAlert() bool {
+	if e.Kind != PrintPaused && e.Kind != PrintFailed {
+		return false
+	}
+	for _, a := range e.Alarms {
+		if AlertSeverity(a.Severity) {
+			return true
+		}
+	}
+	return false
+}
+
+// Loud reports whether the event goes out at high priority.
+func (e Event) Loud() bool {
+	return e.Kind.Loud() || e.CarriesAlert()
+}
+
 // Loud kinds go out at high priority where a service has one.
 func (k Kind) Loud() bool {
 	return k == PrintFailed || k == PrinterError || k == PrintFailureSuspected

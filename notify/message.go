@@ -4,6 +4,10 @@
 package notify
 
 import (
+	// Embeds the time zone database so quiet hours follow TZ in the Docker
+	// image, which has none (Alpine without tzdata).
+	_ "time/tzdata"
+
 	"fmt"
 	"html"
 	"regexp"
@@ -102,7 +106,11 @@ func Compose(e events.Event) Message {
 	case events.PrintPaused:
 		m.Title = "Print paused"
 		add(who)
-		add(e.Message)
+		if len(e.Alarms) > 0 {
+			addAlarmLines(e, add)
+		} else {
+			add(e.Message)
+		}
 	case events.PrintResumed:
 		m.Title = "Print resumed"
 		add(who)
@@ -133,6 +141,8 @@ func Compose(e events.Event) Message {
 		if g := grams(); g != "" {
 			add(g + " used")
 		}
+		// The fault that stopped it, in the same message.
+		addAlarmLines(e, add)
 	case events.PrinterError, events.PrinterAlarmCleared:
 		as := eventAlarms(e)
 		cleared := e.Kind == events.PrinterAlarmCleared
@@ -222,6 +232,17 @@ func eventAlarms(e events.Event) []events.Alarm {
 		return nil
 	}
 	return []events.Alarm{{Code: e.Code, Message: e.Message, Severity: e.Severity}}
+}
+
+// addAlarmLines adds the alarms an event carries, as PrinterError does.
+func addAlarmLines(e events.Event, add func(string)) {
+	for i, a := range e.Alarms {
+		if i == maxAlarmLines {
+			add(fmt.Sprintf("And %d more. The Bridge dashboard lists them all.", len(e.Alarms)-i))
+			break
+		}
+		add(alarmLine(a))
+	}
 }
 
 // alarmLine is one alarm in words: "Filament ran out (code 0700_...)".
@@ -327,6 +348,10 @@ func Wants(ch config.NotifyChannel, e events.Event) bool {
 			ok = true
 			break
 		}
+	}
+	if !ok && e.CarriesAlert() {
+		// A pause or failure that carries the alarm goes wherever the alarm would.
+		return Wants(ch, events.Event{Kind: events.PrinterError, PrinterID: e.PrinterID})
 	}
 	if !ok && e.Kind == events.PrinterAlarmCleared {
 		// The all-clear goes wherever the alarm went.

@@ -99,6 +99,18 @@ Timelapse pictures and videos are stored in the Bridge's data folder, so they si
 
 If you run the Bridge outside Docker, install ffmpeg yourself (for example `apt install ffmpeg`, `brew install ffmpeg` or `winget install ffmpeg`) and restart the Bridge. To use an ffmpeg that is not on the `PATH`, set `FOXTRACK_BRIDGE_FFMPEG` to its full path.
 
+## Time zone and quiet hours
+
+Containers run on UTC unless you say otherwise, so quiet hours would start and end at the wrong hour. Set the `TZ` variable to your zone (a name like `America/New_York` or `Europe/London`):
+
+```bash
+docker run -d --name foxtrack-bridge --network host -e TZ=Europe/London \
+  -v foxtrack-bridge-data:/data --restart unless-stopped \
+  ghcr.io/foxesrcool1/foxtrack-bridge:latest
+```
+
+In `docker-compose.yml`, uncomment `TZ` under `environment:`. The Bridge carries its own time zone data, so no extra package is needed. Under Settings > Notifications, "Bridge time now" next to the quiet-hours fields shows the clock the Bridge uses.
+
 ## Notes
 
 - The image runs as a non-root `foxtrack` user.

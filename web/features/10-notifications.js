@@ -266,13 +266,15 @@ function nfRender() {
         + d.services.map(s => '<button type="button" class="btn-outline btn-lg" data-act="add" data-kind="' + escHtml(s.kind) + '"><i class="fas fa-plus" aria-hidden="true"></i> ' + escHtml(s.name) + '</button>').join('')
         + '</div></div>';
     h += '<div class="mt-8 border-t border-border pt-5"><div class="label-row"><span class="field-label" id="nfQuietLabel">Quiet hours</span>'
-        + tip('Between these times only failed prints, printer alarms and their all-clear are sent. Other messages are dropped. Uses this machine\'s clock.', 'About quiet hours') + '</div>'
+        + tip('Between these times only failed prints and fatal or serious printer alarms (with their all-clear) are sent. Other messages are dropped. Uses the Bridge\'s clock; in Docker, set the TZ variable to change its time zone.', 'About quiet hours') + '</div>'
         + '<div class="nf-quiet" role="group" aria-labelledby="nfQuietLabel">'
         + '<input id="nfQs" type="time" class="field" aria-label="Quiet hours start" value="' + escHtml(d.quiet_start || '') + '">'
         + '<span class="text-sm text-text-2">to</span>'
         + '<input id="nfQe" type="time" class="field" aria-label="Quiet hours end" value="' + escHtml(d.quiet_end || '') + '">'
         + '<button type="button" class="btn-ghost btn-lg" data-act="quiet-clear">Clear</button>'
-        + '<span id="nfQuietMsg" class="text-xs text-text-2" role="status"></span></div></div>';
+        + '<span id="nfQuietMsg" class="text-xs text-text-2" role="status"></span></div>'
+        + (d.bridge_time ? '<p id="nfBridgeTime" class="text-xs text-text-2 mt-2">Bridge time now: ' + escHtml(d.bridge_time) + (d.bridge_zone ? ' (' + escHtml(d.bridge_zone) + ')' : '') + '</p>' : '')
+        + '</div>';
     h += '<div class="mt-5"><div class="label-row"><label for="nfAdm" class="field-label">Almost-done alert (minutes before the end)</label>'
         + tip('A channel that listens to “Almost done” gets a message once per print, when the printer’s own estimate says this many minutes are left. Leave it empty for the default of 10.', 'About the almost-done alert') + '</div>'
         + '<input id="nfAdm" type="number" inputmode="numeric" min="1" max="120" step="1" placeholder="10" class="field" style="width:6rem" aria-label="Almost-done alert (minutes before the end)" value="' + (d.almost_done_minutes || '') + '"></div>';
@@ -623,7 +625,7 @@ async function nfSaveQuiet() {
         const v = await apiFetch('/api/notifications', { method: 'POST', body: JSON.stringify({ quiet_start: s, quiet_end: e }) });
         NF.data.quiet_start = v.quiet_start; NF.data.quiet_end = v.quiet_end;
         msg.className = 'text-xs text-text-2';
-        msg.textContent = s ? fill('Saved. Only failures and alarms get through from {0} to {1}.', s, e) : 'Saved. No quiet hours.';
+        msg.textContent = s ? fill('Saved. Only failures and serious alarms get through from {0} to {1}.', s, e) : 'Saved. No quiet hours.';
     } catch (err) {
         msg.className = 'text-xs text-danger';
         msg.textContent = friendlyError(err.message);
