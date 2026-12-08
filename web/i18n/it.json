@@ -1185,5 +1185,15 @@
  "{0} moved to a new address (HTTP {1}). Use the address it redirects to": "{0} si è spostato a un nuovo indirizzo (HTTP {1}). Usa l'indirizzo a cui reindirizza",
  "{0} refused the {1}": "{0} ha rifiutato {1}",
  "{0} said no (HTTP {1})": "{0} ha rifiutato la richiesta (HTTP {1})",
- "{0} said no (HTTP {1}): {2}": "{0} ha rifiutato la richiesta (HTTP {1}): {2}"
+ "{0} said no (HTTP {1}): {2}": "{0} ha rifiutato la richiesta (HTTP {1}): {2}",
+ "Log files": "File di log",
+ "If something goes wrong, the Bridge's log files show what happened, even after a crash.": "Se qualcosa va storto, i file di log del Bridge mostrano cosa è successo, anche dopo un arresto anomalo.",
+ "Open log folder": "Apri la cartella dei log",
+ "Copy path": "Copia percorso",
+ "Path copied": "Percorso copiato",
+ "Select the path and copy it by hand": "Seleziona il percorso e copialo a mano",
+ "The Bridge can't open a folder from here. Copy the path and open it on the computer the Bridge runs on.": "Il Bridge non può aprire una cartella da qui. Copia il percorso e aprilo sul computer su cui gira il Bridge.",
+ "Could not open the log folder.": "Impossibile aprire la cartella dei log.",
+ "The log folder can only be opened on the computer the Bridge runs on.": "La cartella dei log si può aprire solo sul computer su cui gira il Bridge.",
+ "The log folder could not be opened.": "Impossibile aprire la cartella dei log."
 }

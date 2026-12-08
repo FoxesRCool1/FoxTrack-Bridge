@@ -1015,6 +1015,18 @@
                             <input id="restoreFileInput" type="file" accept=".json,application/json" class="hidden" onchange="restoreFromFile(this.files[0])">
                         </div>
                     </section>
+                    <section id="logFolderCard" class="rounded-lg border border-border bg-panel p-6">
+                        <h2 class="font-heading text-xl font-medium leading-tight">Log files</h2>
+                        <p class="mt-1.5 text-sm text-text-2">If something goes wrong, the Bridge's log files show what happened, even after a crash.</p>
+                        <div id="logFolderPathRow" class="hidden mt-5 flex items-center gap-2">
+                            <div class="min-w-0 flex-1 rounded-md border border-border px-3 py-1.5"><code id="logFolderPath" class="field-mono wrap-any" data-no-i18n></code></div>
+                            <button type="button" onclick="copyLogFolderPath()" class="btn-outline shrink-0"><i class="fas fa-copy"></i> Copy path</button>
+                        </div>
+                        <p id="logFolderRemote" class="hidden mt-3 text-xs text-text-2">The Bridge can't open a folder from here. Copy the path and open it on the computer the Bridge runs on.</p>
+                        <div id="logFolderOpenRow" class="hidden mt-5 flex items-center gap-3">
+                            <button type="button" id="logFolderOpenBtn" onclick="openLogFolder(this)" class="btn-outline">Open log folder</button>
+                        </div>
+                    </section>
                 </div>
             </div>
         </div>
@@ -1621,6 +1633,7 @@ function renderView(view) {
         showSettingsTab(settingsTab);
         if (foxtrackTokenSet) checkFoxTrack(); else setFoxTrackStatus('', '', '');
         loadNetwork();
+        loadLogFolder();
         loadVirtualPrinter();
     }
 }
@@ -3005,6 +3018,32 @@ async function copyVirtualPrinterKey() {
 async function copyVirtualPrinterUrl(i) {
     const el = document.getElementById('vpUrl' + i);
     toast(await copyText(el.textContent, el) ? 'Address copied' : 'Select the address and copy it by hand', 'info');
+}
+
+// ── Log files (GET/POST /api/logs/folder) ──
+
+async function loadLogFolder() {
+    let info = null;
+    try { info = await apiFetch('/api/logs/folder'); } catch (_) {}
+    const ok = info && typeof info.path === 'string' && info.path;
+    document.getElementById('logFolderPathRow').classList.toggle('hidden', !ok);
+    document.getElementById('logFolderCard').classList.toggle('hidden', !ok);
+    if (!ok) return;
+    document.getElementById('logFolderPath').textContent = info.path;
+    document.getElementById('logFolderOpenRow').classList.toggle('hidden', !info.can_open);
+    document.getElementById('logFolderRemote').classList.toggle('hidden', !!info.can_open);
+}
+
+async function openLogFolder(btn) {
+    if (btn) btn.disabled = true;
+    try { await apiFetch('/api/logs/folder', { method: 'POST' }); }
+    catch (e) { toast(i18n(friendlyError(e.message) || 'Could not open the log folder.'), 'error'); }
+    finally { if (btn) btn.disabled = false; }
+}
+
+async function copyLogFolderPath() {
+    const el = document.getElementById('logFolderPath');
+    toast(await copyText(el.textContent, el) ? 'Path copied' : 'Select the path and copy it by hand', 'info');
 }
 
 // ── Open on another device (GET /api/network) ──
@@ -5307,6 +5346,7 @@ async function restoreFromFile(file) {
     renderPrinters();
     refreshQueue(); // not awaited: the queue map is filled in, then the cards re-render
     loadNetwork();   // not awaited: the addresses only matter to Settings and one card
+    loadLogFolder();
     loadVirtualPrinter();
     if (foxtrackLinked()) checkFoxTrack();   // feeds the top-bar FoxTrack chip
     setInterval(() => { if (foxtrackLinked()) checkFoxTrack(); }, 300000);

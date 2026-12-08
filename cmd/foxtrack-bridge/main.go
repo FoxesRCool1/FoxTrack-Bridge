@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"os/exec"
 	"runtime"
 
@@ -14,6 +15,8 @@ import (
 
 func main() {
 	handleResetPasswordFlag()
+	setupLogging()
+	log.Println(startLine())
 	systray.Run(onReady, onExit)
 }
 

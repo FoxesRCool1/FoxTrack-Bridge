@@ -1185,5 +1185,15 @@
  "{0} moved to a new address (HTTP {1}). Use the address it redirects to": "{0} mudou para um novo endereço (HTTP {1}). Use o endereço para o qual ele redireciona",
  "{0} refused the {1}": "{0} recusou {1}",
  "{0} said no (HTTP {1})": "{0} recusou a solicitação (HTTP {1})",
- "{0} said no (HTTP {1}): {2}": "{0} recusou a solicitação (HTTP {1}): {2}"
+ "{0} said no (HTTP {1}): {2}": "{0} recusou a solicitação (HTTP {1}): {2}",
+ "Log files": "Ficheiros de registo",
+ "If something goes wrong, the Bridge's log files show what happened, even after a crash.": "Se algo correr mal, os ficheiros de registo do Bridge mostram o que aconteceu, mesmo depois de uma falha.",
+ "Open log folder": "Abrir pasta de registos",
+ "Copy path": "Copiar caminho",
+ "Path copied": "Caminho copiado",
+ "Select the path and copy it by hand": "Selecione o caminho e copie-o à mão",
+ "The Bridge can't open a folder from here. Copy the path and open it on the computer the Bridge runs on.": "O Bridge não consegue abrir uma pasta a partir daqui. Copie o caminho e abra-o no computador onde o Bridge está a correr.",
+ "Could not open the log folder.": "Não foi possível abrir a pasta de registos.",
+ "The log folder can only be opened on the computer the Bridge runs on.": "A pasta de registos só pode ser aberta no computador onde o Bridge está a correr.",
+ "The log folder could not be opened.": "Não foi possível abrir a pasta de registos."
 }

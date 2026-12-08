@@ -26,6 +26,7 @@ import (
 	"foxtrack-bridge/config"
 	"foxtrack-bridge/costs"
 	"foxtrack-bridge/history"
+	"foxtrack-bridge/internal/logging"
 	"foxtrack-bridge/lan"
 	mqttpkg "foxtrack-bridge/mqtt"
 	"foxtrack-bridge/update"
@@ -111,9 +112,10 @@ func StartServer(port int, onListening func()) error {
 		cfg = &config.Config{Printers: []config.Printer{}}
 	}
 
-	// Redirect log output through logWriter so the UI can stream it.
-	log.SetOutput(&logWriter{underlying: os.Stderr})
-	log.SetFlags(log.LstdFlags)
+	// Normally main already did this before the config loaded (setupLogging);
+	// a caller that did not still gets the UI stream.
+	installLogWriter()
+	logging.SetConfigDebug(cfg.DebugLog)
 
 	configMutex.Lock()
 	configStore = cfg
@@ -167,6 +169,7 @@ func StartServer(port int, onListening func()) error {
 	http.HandleFunc("/api/control/", handleControl)               // /api/control/{name}/{command}
 	http.HandleFunc("/api/camera/", handleCamera)                 // /api/camera/{name}
 	http.HandleFunc("/api/logs", handleLogs)                      // GET: SSE log stream
+	http.HandleFunc("/api/logs/folder", handleLogFolder)          // GET: where the log files are; POST: open that folder on this computer
 	http.HandleFunc("/api/history", handleHistory)                // GET all history records
 	http.HandleFunc("/api/history/", handleHistoryByPrinter)      // GET /api/history/{name}
 	http.HandleFunc("POST /api/history/note", handleHistoryNote)  // POST: set a note on one record
@@ -1613,6 +1616,9 @@ func resolveConfigUpdate(old *config.Config, body []byte) (*config.Config, error
 	if _, ok := raw["auto_update"]; !ok && old != nil {
 		newCfg.AutoUpdate = old.AutoUpdate
 	}
+	if _, ok := raw["debug_log"]; !ok && old != nil {
+		newCfg.DebugLog = old.DebugLog
+	}
 	switch {
 	case !printersPresent:
 		// Partial update: never touch printers. Copy so old is never aliased.
@@ -1677,6 +1683,7 @@ func handleConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		configStore = newCfg
+		logging.SetConfigDebug(newCfg.DebugLog)
 		snapshot := newCfg.Clone()
 		configMutex.Unlock()
 		syncPrinterConnections(oldCfg, snapshot)

@@ -45,6 +45,10 @@ type Config struct {
 	MQTTExport    *MQTTExport    `json:"mqtt_export,omitempty"`
 	Metrics       *Metrics       `json:"metrics,omitempty"`
 	Timelapse     *Timelapse     `json:"timelapse,omitempty"`
+
+	// DebugLog writes the chatty per-report log lines too. Optional and
+	// additive: missing means off. FOXTRACK_BRIDGE_DEBUG=1 does the same.
+	DebugLog bool `json:"debug_log,omitempty"`
 }
 
 // VirtualPrinter pretends to be an OctoPrint server on its own port, so

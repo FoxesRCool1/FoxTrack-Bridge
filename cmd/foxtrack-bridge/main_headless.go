@@ -8,8 +8,9 @@ import (
 )
 
 func main() {
+	setupLogging()
 	port := mustResolvePort()
-	log.Println("FoxTrack Bridge (headless dev build) starting...")
+	log.Println(startLine())
 	if err := StartServer(port, nil); err != nil {
 		// StartServer logged why. A non-zero exit tells systemd and Docker
 		// the Bridge did not run.

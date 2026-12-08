@@ -116,3 +116,41 @@ func TestRestartDropInBodyIsValidOverride(t *testing.T) {
 		t.Error("drop-in does not set Restart=always")
 	}
 }
+
+func TestInSystemSlice(t *testing.T) {
+	cases := map[string]bool{
+		"0::/system.slice/system-foxtrack\\x2dbridge.slice/foxtrack-bridge@caleb.service\n":            true,
+		"0::/system.slice/foxtrack-bridge.service\n":                                                   true,
+		"0::/user.slice/user-1000.slice/user@1000.service/app.slice/foxtrack-bridge.service\n":         false,
+		"12:cpu:/system.slice/foxtrack-bridge@a.service\n0::/system.slice/foxtrack-bridge@a.service\n": true,
+		"": false,
+		"0::/user.slice/user-1000.slice/session-2.scope\n": false,
+	}
+	for in, want := range cases {
+		if got := inSystemSlice(in); got != want {
+			t.Errorf("inSystemSlice(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+// Under the system unit (foxtrack-bridge@.service) there is no user bus, so the
+// repair must skip with no error: an error is logged as "could not locate the
+// unit file" on every start.
+func TestEnsureRestartAlwaysSkipsSystemUnitSilently(t *testing.T) {
+	cg := filepath.Join(t.TempDir(), "cgroup")
+	if err := os.WriteFile(cg, []byte("0::/system.slice/system-foxtrack\\x2dbridge.slice/foxtrack-bridge@caleb.service\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := cgroupFile
+	cgroupFile = cg
+	defer func() { cgroupFile = old }()
+	t.Setenv("INVOCATION_ID", "abc123")
+
+	msg, err := EnsureRestartAlways()
+	if err != nil {
+		t.Fatalf("system unit: got error %v, want a silent skip", err)
+	}
+	if msg != "" {
+		t.Errorf("system unit: message = %q, want empty", msg)
+	}
+}

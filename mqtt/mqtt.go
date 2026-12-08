@@ -15,6 +15,7 @@ import (
 
 	"foxtrack-bridge/capture"
 	"foxtrack-bridge/history"
+	"foxtrack-bridge/internal/logging"
 	"foxtrack-bridge/pace"
 	"foxtrack-bridge/webhook"
 )
@@ -858,7 +859,9 @@ func ConnectPrinter(p Printer) {
 			}
 
 			if err != nil {
-				log.Printf("[%s] disconnected: %v; retrying in 5s", p.Name, err)
+				// A printer that stays off retries every 5s; say so three times
+				// a minute at most, then how many lines were held back.
+				logLimited("[%s] disconnected: %v; retrying in 5s", p.Name, err)
 			}
 
 			// Always update status to disconnected right away so the UI
@@ -1001,7 +1004,9 @@ func connectAndListen(p Printer, stop <-chan struct{}) error {
 func sendPushall(client mqtt.Client, printerName, requestTopic string) {
 	payload := `{"pushing": {"sequence_id": "0", "command": "pushall"}}`
 	client.Publish(requestTopic, 0, false, payload)
-	log.Printf("[%s] sent pushall", printerName)
+	if logging.Debug() { // one per connect and per resync; chatty with many printers
+		log.Printf("[%s] sent pushall", printerName)
+	}
 }
 
 // ShouldSendWebhook reports whether curr differs from prev in any field the
@@ -1467,9 +1472,15 @@ func makeHandler(p Printer) mqtt.MessageHandler {
 
 		UpdatePrinterState(p.Name, t)
 
-		log.Printf("[%s] %s | %q | %d%% | nozzle:%.0f°C bed:%.0f°C",
-			p.Name, status, fileName, progress,
-			nozzleTemp, bedTemp)
+		// One line per report is about 1 a second per printer while printing.
+		// By default log only what changed: state, file, the alarm set, and the
+		// first report after a connect. FOXTRACK_BRIDGE_DEBUG=1 (or debug_log
+		// in config.json) brings back every report.
+		if reportLineWanted(prev.Status, status, prev.FileName, fileName, alarmsChanged(prev.Alarms, alarms), reconnected) {
+			log.Printf("[%s] %s | %q | %d%% | nozzle:%.0f°C bed:%.0f°C",
+				p.Name, status, fileName, progress,
+				nozzleTemp, bedTemp)
+		}
 
 		// Pace relay webhooks. Bambu pushes ~1 message/second while printing.
 		// Status, file, error and light changes (and print complete/failed) go

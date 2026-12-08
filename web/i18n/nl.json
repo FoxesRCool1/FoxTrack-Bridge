@@ -1185,5 +1185,15 @@
  "{0} moved to a new address (HTTP {1}). Use the address it redirects to": "{0} is naar een nieuw adres verhuisd (HTTP {1}). Gebruik het adres waarnaar wordt doorgestuurd",
  "{0} refused the {1}": "{0} heeft {1} geweigerd",
  "{0} said no (HTTP {1})": "{0} weigerde het (HTTP {1})",
- "{0} said no (HTTP {1}): {2}": "{0} weigerde het (HTTP {1}): {2}"
+ "{0} said no (HTTP {1}): {2}": "{0} weigerde het (HTTP {1}): {2}",
+ "Log files": "Logbestanden",
+ "If something goes wrong, the Bridge's log files show what happened, even after a crash.": "Als er iets misgaat, laten de logbestanden van de Bridge zien wat er gebeurde, ook na een crash.",
+ "Open log folder": "Logmap openen",
+ "Copy path": "Pad kopiëren",
+ "Path copied": "Pad gekopieerd",
+ "Select the path and copy it by hand": "Selecteer het pad en kopieer het met de hand",
+ "The Bridge can't open a folder from here. Copy the path and open it on the computer the Bridge runs on.": "De Bridge kan vanaf hier geen map openen. Kopieer het pad en open het op de computer waarop de Bridge draait.",
+ "Could not open the log folder.": "De logmap kon niet worden geopend.",
+ "The log folder can only be opened on the computer the Bridge runs on.": "De logmap kan alleen worden geopend op de computer waarop de Bridge draait.",
+ "The log folder could not be opened.": "De logmap kon niet worden geopend."
 }
