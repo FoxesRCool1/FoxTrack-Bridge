@@ -171,7 +171,7 @@ func requireAuth(next http.Handler) http.Handler {
 		// password both need the sign-in like any request (not a public path, so
 		// the check below holds); with none, only this computer may use them.
 		if sec == nil && isConfigTransferPath(r.URL.Path) && !loopbackClient(r) {
-			writeErr(w, http.StatusForbidden, "Backup and restore from another device need a dashboard password. Set one in Settings, or use the Bridge on the computer it runs on.")
+			writeErr(w, http.StatusForbidden, "Backup and restore from another device need a dashboard password. Set one in Settings, Security and sharing.")
 			return
 		}
 		if sec == nil || isPublicPath(r.URL.Path) {
@@ -1034,7 +1034,7 @@ func resetPasswordFromCLI() error {
 	if err := config.SaveConfig(cfg); err != nil {
 		return err
 	}
-	reportResetResult("The dashboard password was removed. Start the Bridge again (stop it first if it is running) and set a new one in Settings, Security and sharing.")
+	reportResetResult("The dashboard password was removed. Start FoxTrack Bridge, then set a new password in Settings, Security and sharing.")
 	return nil
 }
 

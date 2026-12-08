@@ -336,7 +336,7 @@ func cloudDevices(ctx context.Context, force bool) ([]cloud.Device, error) {
 		return nil, errors.New("Sign in to your Bambu account first.")
 	}
 	if bc.Expired(time.Now().Unix()) {
-		return nil, errors.New("Your Bambu sign-in has expired. Sign in again in Settings.")
+		return nil, errors.New("Your Bambu sign-in has expired. Sign in again in Settings, Advanced, Bambu Cloud.")
 	}
 	devs, err := cloud.NewClient(bc.Region).Devices(ctx, bc.AccessToken, force)
 	if errors.Is(err, cloud.ErrUnauthorized) {

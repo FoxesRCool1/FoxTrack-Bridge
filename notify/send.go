@@ -148,7 +148,7 @@ func Validate(ch config.NotifyChannel) error {
 			return errors.New("Email needs a port between 1 and 65535")
 		}
 		if sm.Security != "" && sm.Security != "starttls" && sm.Security != "tls" && sm.Security != "none" {
-			return errors.New("Email security must be starttls, tls or none")
+			return errors.New("Choose STARTTLS, TLS or None under Security.")
 		}
 		if err := checkSignIn(sm); err != nil {
 			return err

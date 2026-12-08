@@ -168,7 +168,7 @@
                 render(el);
             } catch (err) {
                 btn.disabled = false;
-                toast(err.message, 'error');
+                toast(friendlyError(err.message), 'error');
                 if (cur && /current/i.test(err.message)) { cur.classList.add('field-invalid'); cur.focus(); }
             }
         });
@@ -182,7 +182,7 @@
                 view = await apiFetch('/api/security', { method: 'POST', body: JSON.stringify({ current: cur.value, remove: true }) });
                 toast('Password removed.');
                 render(el);
-            } catch (err) { toast(err.message, 'error'); }
+            } catch (err) { toast(friendlyError(err.message), 'error'); }
         });
         const soa = el.querySelector('#secSignOutAll');
         if (soa) soa.addEventListener('click', async () => {
@@ -223,7 +223,7 @@
                     try { await navigator.clipboard.writeText(res.token); toast('Token copied.'); }
                     catch (_) { getSelection().selectAllChildren(box.querySelector('#secTokVal')); toast('Select and copy it by hand.', 'info'); }
                 });
-            } catch (err) { toast(err.message, 'error'); }
+            } catch (err) { toast(friendlyError(err.message), 'error'); }
         });
         el.querySelectorAll('[data-revoke]').forEach(b => b.addEventListener('click', async () => {
             const name = b.closest('.sec-row').querySelector('p').textContent;
@@ -233,7 +233,7 @@
                 view = await apiFetch('/api/security/tokens/' + encodeURIComponent(b.dataset.revoke), { method: 'DELETE' });
                 toast('Token revoked.');
                 render(el);
-            } catch (err) { toast(err.message, 'error'); }
+            } catch (err) { toast(friendlyError(err.message), 'error'); }
         }));
         el.querySelector('#secShareForm').addEventListener('submit', async e => {
             e.preventDefault();
@@ -260,7 +260,7 @@
                     try { await navigator.clipboard.writeText(link); toast('Link copied.'); }
                     catch (_) { const v = box.querySelector('#secShareVal'); v.focus(); v.select(); toast('Select and copy it by hand.', 'info'); }
                 });
-            } catch (err) { toast(err.message, 'error'); }
+            } catch (err) { toast(friendlyError(err.message), 'error'); }
         });
         el.querySelectorAll('[data-share-revoke]').forEach(b => b.addEventListener('click', async () => {
             const name = b.closest('.sec-row').querySelector('p').textContent;
@@ -270,7 +270,7 @@
                 shares = await apiFetch('/api/shares/' + encodeURIComponent(b.dataset.shareRevoke), { method: 'DELETE' });
                 toast('Share link revoked.');
                 render(el);
-            } catch (err) { toast(err.message, 'error'); }
+            } catch (err) { toast(friendlyError(err.message), 'error'); }
         }));
     }
 

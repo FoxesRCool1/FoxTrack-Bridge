@@ -125,7 +125,7 @@ code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
 </section>
 <section>
 <h2>Allow this name</h2>
-<p>Start the Bridge with <code>FOXTRACK_BRIDGE_ALLOWED_HOSTS={{.Name}}</code>, then restart it. Separate several names with commas. In Docker, add the line under <code>environment:</code> in docker-compose.yml.</p>
+<p>Set <code>FOXTRACK_BRIDGE_ALLOWED_HOSTS={{.Name}}</code> and restart the Bridge. Separate several names with commas. In Docker, add the line under <code>environment:</code> in docker-compose.yml.</p>
 <p>Names ending in .local, .lan, .home.arpa, .internal or .ts.net (Tailscale) work without this.</p>
 </section>
 </main>

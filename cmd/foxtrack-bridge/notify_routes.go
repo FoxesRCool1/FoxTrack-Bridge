@@ -465,7 +465,7 @@ func handleNotifications(w http.ResponseWriter, r *http.Request) {
 		}
 		var req notifyReq
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeErr(w, http.StatusBadRequest, "That is not valid JSON: "+err.Error())
+			writeErr(w, http.StatusBadRequest, "The settings couldn't be read. Reload the page and try again.")
 			return
 		}
 		err := mutateConfig(func(c *config.Config) error { return applyNotifications(c, req) })
@@ -523,7 +523,7 @@ func handleNotificationTest(w http.ResponseWriter, r *http.Request) {
 		Channel   *notifyChannelReq `json:"channel"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "That is not valid JSON: "+err.Error())
+		writeErr(w, http.StatusBadRequest, "The settings couldn't be read. Reload the page and try again.")
 		return
 	}
 	reply := func(err error) {

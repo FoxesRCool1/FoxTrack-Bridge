@@ -140,10 +140,10 @@
                 const raw = (await res.text()).trim();
                 let msg = raw;
                 try { msg = JSON.parse(raw).error || raw; } catch (_) {}
-                err.textContent = msg || T('Sign-in failed.');
+                err.textContent = msg ? T(msg) : T('Sign-in failed. Try again.');
                 pw.select();
             } catch (_) {
-                err.textContent = T('The Bridge did not answer. Is it still running?');
+                err.textContent = T("Can't reach the Bridge. Is it still running?");
             }
             go.disabled = false; go.textContent = T('Sign in');
         });

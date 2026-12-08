@@ -79,7 +79,7 @@ The serial number and access code are case sensitive and must be typed exactly. 
 		ID:       "add-bambu-cloud",
 		Title:    "Adding a Bambu printer through Bambu Cloud (experimental)",
 		Keywords: []string{"cloud", "bambu account", "sign in", "login", "email", "code", "token", "not in lan mode", "experimental", "ban", "banned", "expired"},
-		Body: `Bambu Cloud is for printers that are not in LAN mode. It is experimental and it is labelled that way in the dashboard.
+		Body: `Bambu Cloud is for printers that are not in LAN mode. It is experimental and it is labeled that way in the dashboard.
 
 To link the account: open Settings > Advanced > Bambu Cloud, sign in with the Bambu email and password, then enter the code Bambu emails back. Then add a printer with the type "Bambu Lab, through Bambu Cloud (experimental)" and pick it from the list.
 
@@ -172,7 +172,7 @@ Then, by printer type:
 
 Bambu LAN mode: the Bridge connects over MQTT on TCP port 8883. Confirm LAN Only Mode and Developer Mode are both still on; a firmware update can turn Developer Mode off. Confirm nothing is blocking 8883 between the two machines.
 
-Bambu Cloud: check Settings > Bambu Cloud. A token lasts about 90 days and cannot be renewed, so an expired token means signing in again. If the Bridge says it has paused, it has hit its own rate limiting on purpose after repeated failures, and it will resume on its own; do not retry in a loop, because Bambu bans accounts for connection churn.
+Bambu Cloud: check Settings, Advanced, Bambu Cloud. A token lasts about 90 days and cannot be renewed, so an expired token means signing in again. If the Bridge says it has paused, it has hit its own rate limiting on purpose after repeated failures, and it will resume on its own; do not retry in a loop, because Bambu bans accounts for connection churn.
 
 Klipper: open the Moonraker URL in a browser on the same machine as the Bridge. If it does not answer there, the problem is Moonraker or the network, not the Bridge. If Moonraker has authentication on, the API key must be filled in.
 
@@ -188,7 +188,7 @@ The Bridge writes a line to its log for each connection attempt and failure, pre
 		Keywords: []string{"camera", "webcam", "video", "feed", "stream", "snapshot", "picture", "live view", "black", "blank", "hidden", "hide", "loading", "spinning", "unavailable", "rtsp"},
 		Body: `Each printer tile can show a live camera feed.
 
-Bambu LAN mode: the Bridge pulls frames from the printer directly using its IP and LAN access code, on TCP port 6000. Nothing needs configuring beyond what the printer already needed to connect. Only the A1, A1 mini, P1P and P1S serve that stream. Other models, such as the X1 and H2 series, send their camera as an RTSP stream on port 322, which the Bridge cannot read yet; their status and controls still work.
+Bambu LAN mode: the Bridge pulls frames from the printer directly using its IP and LAN access code, on TCP port 6000. Nothing needs configuring beyond what the printer already needed to connect. A1 and P1 cameras work as is. X1, H2 and P2S cameras need ffmpeg on the computer running Bridge, with Liveview on in the printer's settings.
 
 If a Bambu printer accepts the camera connection but sends no picture within 15 seconds, the dashboard shows "Camera unavailable" and the Bridge log has a line starting with [camera/ that says why. The usual causes are a model that does not serve the port 6000 stream, or a LAN access code that changed when LAN Only Mode was toggled. A new access code can be entered with the pencil icon on the printer's card.
 
@@ -213,7 +213,7 @@ In FoxTrack, the live picture only loads when the browser runs on the same compu
 - The current status, progress percentage, file name and estimated time remaining.
 - Nozzle and bed temperature against their targets. A nozzle far below target during a print points at a heater or thermistor fault; a nozzle at target with no extrusion points at a clog or a stripped filament path.
 - The printer's own error text, when it reports one. Bambu reports a print error code; that code is the printer's, not the Bridge's, and Bambu's documentation is the authority on what it means.
-- The AMS slots with colour, material and remaining percentage, for Bambu printers. An empty or near-empty active slot explains a pause.
+- The AMS slots with color, material and remaining percentage, for Bambu printers. An empty or near-empty active slot explains a pause.
 - The cooling fan percentage and the speed level.
 - Print history: every completed print with its result (finished, cancelled or error), duration, and temperature samples taken during the print.
 
@@ -221,7 +221,7 @@ What the Bridge cannot tell you: it does not see the print. Nothing in the telem
 
 A paused Bambu print is usually one of: filament runout, an AMS slot change, a user pause, or the printer detecting a problem itself. The status and error fields distinguish them.
 
-The Bridge never controls a print on its own. It can pause, stop, set speed and set fan for LAN-mode Bambu printers and Klipper printers, and pause, resume and stop for PrusaLink printers, only when a person presses the button. Home Assistant printers are read-only.`,
+The Bridge never controls a print on its own. It only acts when a person presses the button. Bambu in LAN mode: pause, stop, speed and fan. Klipper: pause, resume, stop and fan. OctoPrint and PrusaLink: pause, resume and stop. Home Assistant printers are read-only.`,
 	},
 	{
 		ID:       "controls",
@@ -423,7 +423,7 @@ Each print can carry a note: click the pencil on its row in History, type, and c
 
 History is only recorded while the Bridge is running. A print that finishes while the Bridge is stopped leaves no record.
 
-Notification channels are set up in Settings > Notifications: Discord, Slack, Telegram, ntfy, Pushover, Gotify, email or a webhook. Each channel picks its printers and events (print started, almost done, paused, resumed, finished, failed, cancelled, failure spotted by the camera watch, printer alarm, offline, back online, maintenance due) and can attach a camera picture. During quiet hours only failures and errors are sent.
+Notification channels are set up in Settings > Notifications: Discord, Slack, Telegram, ntfy, Pushover, Gotify, email or a webhook. Each channel picks its printers and events (print started, almost done, paused, resumed, finished, failed, canceled, failure spotted by the camera watch, printer alarm, offline, back online, maintenance due) and can attach a camera picture. During quiet hours only failures and errors are sent.
 
 "Almost done" is off until it is ticked on a channel. It is sent once per print when the time left drops to the minutes set under Almost-done alert (10 by default), and only once the print is past halfway.
 
@@ -473,7 +473,7 @@ The link is shown once, when it is made: copy it then. Only a hash of it is stor
 		ID:       "backup-restore",
 		Title:    "Back up, restore and move the Bridge to another machine",
 		Keywords: []string{"backup", "back up", "restore", "export", "import", "move", "migrate", "new computer", "transfer", "copy settings", "reinstall"},
-		Body: `Settings > General > Back up and restore downloads the printers and settings as one file (foxtrack-bridge-backup-<date>.json), and Restore from file loads one back. The file holds the printers' access codes and API keys, so keep it private.
+		Body: `Settings > General > Back up and restore downloads the printers and settings as one file (foxtrack-bridge-backup-<date>.json), and Restore from file loads one back. The file leaves out every password, access code, key and token, so you enter them again on a new computer.
 
 The dashboard password, API tokens, share links, the linked Bambu account and the assistant's API key are not in the file. A restore never changes the first four, and keeps the assistant's key unless the backup uses a different AI provider. Before a restore the current settings are saved next to config.json as config.json.before-import-<date>, so a restore can be undone by hand.
 

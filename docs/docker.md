@@ -12,7 +12,7 @@ docker build \
   -t foxtrack-bridge .
 ```
 
-Replace `vX.Y.Z` with the latest FoxTrack Bridge release tag for `APP_VERSION` when building images for regular server use. The update checker compares this value with the latest GitHub release; branch names, commit hashes, or other non-release values may be reported as older than the current release.
+Replace `vX.Y.Z` with the latest FoxTrack Bridge release tag for `APP_VERSION` when building images for regular server use. The update checker compares this value with the latest GitHub release; anything that is not a version number, such as a branch name, turns update checks off.
 
 For development builds, pass a unique version string if you want the dashboard to show exactly which image is running:
 

@@ -44,7 +44,7 @@ var Labels = map[events.Kind]string{
 	events.PrinterOnline:         "Printer back online",
 	events.MaintenanceDue:        "Maintenance due",
 	events.PrintAlmostDone:       "Almost done",
-	events.PrintFailureSuspected: "Failure spotted by camera watch",
+	events.PrintFailureSuspected: "Print may have failed (camera watch)",
 }
 
 // Duration writes seconds the way the messages do: "2h 14m", "14m", "40s".
@@ -201,7 +201,7 @@ func Compose(e events.Event) Message {
 			add(e.Printer + ": the end is near.")
 		}
 	case events.PrintFailureSuspected:
-		m.Title = "Print may have failed"
+		m.Title = "Print may have failed (camera watch)"
 		what := e.File
 		if what == "" {
 			what = "the print"

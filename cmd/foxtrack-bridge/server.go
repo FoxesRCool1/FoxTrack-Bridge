@@ -1056,7 +1056,7 @@ func handleCamera(w http.ResponseWriter, r *http.Request) {
 	configMutex.RUnlock()
 
 	if !ok {
-		writeErr(w, http.StatusNotFound, "printer not found")
+		writeErr(w, http.StatusNotFound, "That printer is no longer in the Bridge. Reload the page.")
 		return
 	}
 
@@ -1072,11 +1072,11 @@ func handleCamera(w http.ResponseWriter, r *http.Request) {
 		ip = mqttpkg.CloudIP(found.Serial)
 	}
 	if found.IsCloud() && ip == "" {
-		writeErr(w, http.StatusServiceUnavailable, "camera needs the printer's LAN address: it is learned from the printer's first cloud report, or set it when adding the printer")
+		writeErr(w, http.StatusServiceUnavailable, "The camera needs the printer's IP address. Wait a minute for the printer to report it, or enter it with the pencil icon.")
 		return
 	}
 	if found.IsCloud() && found.LANCode == "" {
-		writeErr(w, http.StatusServiceUnavailable, "camera needs the printer's LAN access code, which the Bambu account did not report")
+		writeErr(w, http.StatusServiceUnavailable, "The camera needs the printer's access code. Enter the access code from the printer screen with the pencil icon.")
 		return
 	}
 	if useRTSP(found) {
@@ -1117,7 +1117,7 @@ var (
 	bambuFrameStallTimeout = 30 * time.Second
 )
 
-const bambuCameraNoFrames = "the printer accepted the camera connection but sent no picture. Check the LAN access code. The Bridge camera works with A1 and P1 series printers"
+const bambuCameraNoFrames = "The printer accepted the camera connection but sent no picture. Check the LAN access code on the printer screen and enter it again with the pencil icon."
 
 // bambuCameraNoAnswer is shown when a Bambu Lab printer's camera cannot be
 // reached at all (a missing ffmpeg has its own message, rtspNeedsFFmpeg).
@@ -1896,7 +1896,7 @@ func handlePrinters(w http.ResponseWriter, r *http.Request) {
 				return &configRefusal{http.StatusConflict, duplicatePrinterError{name: dup.Name}.Error()}
 			}
 			if hasDuplicateName(next.Printers, p) {
-				return &configRefusal{http.StatusConflict, fmt.Sprintf("a printer named %q already exists; printer names must be unique", p.Name)}
+				return &configRefusal{http.StatusConflict, fmt.Sprintf("You already have a printer named %q. Choose a different name.", p.Name)}
 			}
 			if owner, ok := previousNameOwner(next.Printers, p.Name); ok {
 				return &configRefusal{http.StatusConflict, fmt.Sprintf("%q is an old name of printer %q, and its print history is filed under that name; choose another name", p.Name, owner)}

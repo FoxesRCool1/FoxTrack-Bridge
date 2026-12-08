@@ -73,7 +73,7 @@ function mtPrinterHtml(p) {
     const body = tasks.length
         ? tasks.map(mtTaskHtml).join('')
         : '<div class="mt-task"><p class="text-sm text-text-2">No reminders for this printer yet. The suggested tasks start counting from now.</p>'
-            + '<button type="button" class="btn-primary mt-3" data-mt-act="suggested">Add the suggested tasks</button></div>';
+            + '<button type="button" class="btn-outline mt-3" data-mt-act="suggested">Add the suggested tasks</button></div>';
     const adding = mt.open.has(p.id);
     return '<div class="mt-printer" data-printer="' + escHtml(p.id) + '">'
         + '<div class="mt-head"><div class="min-w-0"><h3 class="text-sm font-medium truncate" data-no-i18n>' + escHtml(p.name) + '</h3></div>'
@@ -208,7 +208,7 @@ async function mtSaveForm(form) {
     const name = form.querySelector('[data-mt-name]').value.trim();
     const every = Number(form.querySelector('[data-mt-every]').value.trim().replace(',', '.'));
     if (!name) return fail('Give the task a name.');
-    if (!Number.isFinite(every) || every <= 0) return fail('Enter the printing hours between jobs, more than 0.');
+    if (!Number.isFinite(every) || every <= 0) return fail('Enter the printing hours between each time, more than 0.');
     const btn = form.querySelector('[data-mt-act="save"]');
     btn.disabled = true;
     try {

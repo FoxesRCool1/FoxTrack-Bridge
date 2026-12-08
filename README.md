@@ -9,7 +9,7 @@
 
 <h1>FoxTrack Bridge</h1>
 
-<p><strong>All your 3D printers on one dashboard.</strong></p>
+<p><strong>What it does</strong></p>
 
 <p>FoxTrack Bridge is a local dashboard for your printers, and it needs no account. It shows Bambu Lab, Klipper, OctoPrint and PrusaLink printers side by side, with live cameras, phone alerts, a print queue, timelapses and print costs. It is free and open source, and it runs on a computer on your own network.</p>
 
@@ -59,9 +59,9 @@
 - **Control from the dashboard.** Pause, resume, stop, temperatures, fans, speed, the light, skip a failed part, and start a file on the printer.
 - **A print queue.** Line up the next files and start each one when you have cleared the bed.
 - **Alerts on your phone.** Discord, Slack, Telegram, ntfy, Pushover, Gotify, email or any webhook, with a camera picture.
-- **History that adds up.** Every print with its time, filament, energy, cost and your notes, exportable as CSV.
+- **Print history.** Every print with its time, filament, energy, cost and your notes, exportable as CSV.
 - **Share a printer.** Send someone a read-only link to watch a print, with no access to anything else.
-- **Yours to keep.** Used on its own, it needs no account, subscription or cloud. Settings are backed up every day and can be moved to another machine in one file (passwords and access codes stay out of it).
+- **Your data.** Used on its own, it needs no account, subscription or cloud. Settings are backed up every day and can be moved to another machine in one file (passwords and access codes stay out of it).
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -69,7 +69,7 @@
 
 ## ℹ️ About
 
-Most printer software only talks to one brand. If you run a Bambu next to a Voron and a Prusa, you end up with three apps, three sets of alerts and no single place to see what is printing. FoxTrack Bridge puts them in one dashboard that you host yourself. It needs no account or subscription, and nothing leaves your network unless you connect a service such as Discord or Home Assistant.
+Most printer software only talks to one brand. If you run a Bambu next to a Voron and a Prusa, you end up with three apps, three sets of alerts and no single place to see what is printing. FoxTrack Bridge puts them in one dashboard that you host yourself. It needs no account or subscription, and apart from a check for new versions on GitHub, nothing leaves your network unless you connect a service such as Discord or FoxTrack.
 
 ### How it fits together
 
@@ -122,7 +122,7 @@ Reminders come due after hours of printing, counted from each printer's history:
 </td>
 <td width="50%" valign="top">
 <img src="docs/images/command-menu.png" alt="The command menu opened with Ctrl+K over the dashboard">
-<h3>Fast to drive</h3>
+<h3>Keyboard shortcuts</h3>
 Press Ctrl+K (or ⌘K) to jump to any printer or setting, or to pause every printing printer at once. Press <code>?</code> for keyboard shortcuts. The dashboard speaks English, Deutsch, Español, Français, Italiano, Nederlands and Português.
 </td>
 </tr>
@@ -145,7 +145,7 @@ It also does:
 - **Print queue.** Add files that are already on the printer from **Start a print**, reorder them on the printer's card, and press **Start next** once the bed is clear. The Bridge never starts a queued print by itself.
 - **Timelapses.** A picture every few seconds while a printer prints, turned into a video when the print ends. Videos stay on your machine.
 - **Skip objects.** Drop a failed part from the plate while the rest keeps printing.
-- **Filament.** Set the material and colour of AMS, AMS HT and external spool slots on Bambu Lab printers in LAN mode, and track spools with Spoolman.
+- **Filament.** Set the material and color of AMS, AMS HT and external spool slots on Bambu Lab printers in LAN mode, and track spools with Spoolman.
 - **Alarms in plain words.** Bambu HMS codes with their description and a wiki link, Klipper shutdowns, PrusaLink and OctoPrint errors. A wrong access code or a printer that refuses control is explained on its card.
 - **Smart plugs.** Shelly, Tasmota, TP-Link Kasa and Tapo, Tuya / Smart Life, Meross, Sonoff, ESPHome, myStrom, WiZ, or any switch in Home Assistant: see the watts, switch the printer off, or have the Bridge turn it off once a finished print has cooled.
 - **Home Assistant and Grafana.** Each printer as its own device over MQTT, and Prometheus metrics.
@@ -166,7 +166,7 @@ It also does:
 | **Klipper** (Moonraker) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ ⁴ | ✓ |
 | **OctoPrint** | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ |
 | **PrusaLink** (MK4, XL, MINI, Core One) | ✓ | ⁵ | ✓ | | | | ✓ |
-| **Home Assistant** (read-only) | ✓ | | | | | | ✓ |
+| **Home Assistant** (read-only) | ✓ | | | | | | |
 
 <sub>¹ X1, H2 and P2S need ffmpeg. ² Needs Developer Mode. ³ When the printer is on the same network. ⁴ Needs <code>[exclude_object]</code>. ⁵ A separate webcam URL.</sub>
 
@@ -355,7 +355,7 @@ Click the pencil on a printer's card, scroll to **Smart plug**, choose the type,
 <details>
 <summary><b>Notifications</b></summary>
 
-Add channels under **Settings > Notifications**. Each one picks its printers and its events: print started, almost done, paused, resumed, finished, failed, cancelled, a failure spotted by the camera watch, printer alarm (and alarm cleared), offline, back online and maintenance due. A channel can attach a camera picture. **Send test** checks a channel before you save it. During quiet hours only failures and errors are sent.
+Add channels under **Settings > Notifications**. Each one picks its printers and its events: print started, almost done, paused, resumed, finished, failed, canceled, a failure spotted by the camera watch, printer alarm (and alarm cleared), offline, back online and maintenance due. A channel can attach a camera picture. **Send test** checks a channel before you save it. During quiet hours only failures and errors are sent.
 
 **Almost done** is off until you tick it on a channel. It is sent once per print when the time left drops to the minutes set under **Almost-done alert** (10 by default), and only past the halfway point, so an early estimate can't trigger it.
 
@@ -401,6 +401,7 @@ scrape_configs:
 
 - `GET /api/printers` lists your printers as an array: `id`, `name`, the address or serial, `connection` and so on. Access codes, API keys and tokens are never returned: `lan_code_set` and `api_key_set` only say whether one is saved.
 - `GET /api/history/<printer name>` returns `{"records": [...]}`, the print history of that printer (percent-encode the name, and a renamed printer keeps its older records). Each record has `printer_name`, `file_name`, `start_time` and `end_time` (Unix seconds), `duration` (seconds), `result` (`finished`, `cancelled` or `error`), `nozzle_temp` and `bed_temp`, plus `percent_at_end`, `filament_mm`, `filaments`, `energy_wh`, `temp_samples` and `note` when known. A printer with no history gives an empty list.
+- The Bridge sends each printer's current name to FoxTrack as the `X-Printer-Legacy-Id` header, so FoxTrack can re-key a printer it already has under that name. The header is blank when the name is longer than 128 bytes.
 
 ```bash
 curl -H "Authorization: Bearer ftk_your_token" http://192.168.1.20:8080/api/printers

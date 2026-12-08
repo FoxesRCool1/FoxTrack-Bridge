@@ -238,8 +238,8 @@ function skRender() {
     } else {
         const left = d.objects.filter(o => !o.skipped).length;
         html = '<p class="sk-note">' + fill(d.objects.length === 1
-                ? '{0} object on the plate, {1} still to print. Tick the ones to cancel. The rest of the print carries on, and a skipped object cannot be brought back.'
-                : '{0} objects on the plate, {1} still to print. Tick the ones to cancel. The rest of the print carries on, and a skipped object cannot be brought back.',
+                ? '{0} object on the plate, {1} still to print. Check the ones to skip. The rest of the print continues, and a skipped object can\'t be brought back.'
+                : '{0} objects on the plate, {1} still to print. Check the ones to skip. The rest of the print continues, and a skipped object can\'t be brought back.',
             d.objects.length, left) + '</p>'
             + skPlateSVG(d)
             + '<ul class="sk-list" aria-label="Objects on the plate">' + d.objects.map(skRowHTML).join('') + '</ul>';
@@ -269,7 +269,7 @@ function skSync() {
     go.classList.toggle('hidden', !inList);
     const n = SK.picked.size;
     go.disabled = !n || SK.busy;
-    go.innerHTML = (SK.busy ? '<i class="fas fa-circle-notch fa-spin mr-1"></i>' : '') + (n ? 'Skip ' + n + (n === 1 ? ' object' : ' objects') : 'Skip objects');
+    go.innerHTML = (SK.busy ? '<i class="fas fa-circle-notch fa-spin mr-1"></i>' : '') + (n ? (n === 1 ? 'Skip 1 object' : fill('Skip {0} objects', n)) : 'Skip objects');
 }
 
 function skToggle(i, want) {
@@ -298,11 +298,11 @@ async function skSubmit() {
     // another printer while it is up, and the old choice must not go to it.
     const seq = SK.seq, url = skUrl(), ids = picked.map(o => o.id);
     const ok = await confirmDialog({
-        title: n === 1 ? 'Skip this object?' : 'Skip ' + n + ' objects?',
+        title: n === 1 ? 'Skip this object?' : fill('Skip {0} objects?', n),
         body: fill(everyOne
-            ? '{0} will not be printed. The rest of the plate carries on. Skipped objects stay skipped for the rest of this print. That is every object left, so nothing more will print. Use Stop if you want to end the print.'
+            ? '{0} will not be printed. That is every object left, so nothing more will print. Skipped objects can\'t be brought back. To end the print, use Stop instead.'
             : '{0} will not be printed. The rest of the plate carries on. Skipped objects stay skipped for the rest of this print.', skNames(picked)),
-        confirmLabel: n === 1 ? 'Skip object' : 'Skip ' + n + ' objects',
+        confirmLabel: n === 1 ? 'Skip object' : fill('Skip {0} objects', n),
     });
     if (!ok || seq !== SK.seq || skEl('skipObjectsModal').classList.contains('hidden')) return;
     SK.busy = true;

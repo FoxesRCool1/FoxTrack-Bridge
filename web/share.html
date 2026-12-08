@@ -27,7 +27,7 @@
         main { width: 100%; max-width: 560px; }
         .eyebrow { font-family: 'Cormorant Garamond', Georgia, serif; font-size: .875rem; text-transform: uppercase;
                    letter-spacing: .35em; color: var(--text-2); margin: 0 0 6px; }
-        h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 16px; overflow-wrap: anywhere; }
+        h1 { font-family: 'Cormorant Garamond', Georgia, serif; font-size: 1.75rem; font-weight: 600; margin: 0 0 16px; overflow-wrap: anywhere; }
         .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
         .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
         .status { font-weight: 600; }
@@ -177,7 +177,7 @@
             .then(render)
             .catch(function (e) {
                 if (e.message === 'gone') {
-                    $('status').textContent = T('This share link was revoked.');
+                    $('status').textContent = T('This share link no longer works. Ask the owner for a new one.');
                     $('status').setAttribute('data-tone', 'bad');
                     clearInterval(timer);
                     if (camTimer) clearInterval(camTimer);
@@ -185,7 +185,7 @@
                     $('updated').textContent = '';
                     $('progressWrap').hidden = true;
                 } else {
-                    $('updated').textContent = T('Cannot reach the Bridge. Retrying…');
+                    $('updated').textContent = T("Can't reach the Bridge. Is it still running?");
                 }
             });
     }

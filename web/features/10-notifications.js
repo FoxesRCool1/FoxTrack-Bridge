@@ -55,7 +55,7 @@ const NF_FIELDS = {
         { k: 'smtp.security', label: 'Security', half: true, select: [['starttls', 'STARTTLS (usually port 587)'], ['tls', 'TLS (usually port 465)'], ['none', 'None (port 25, not private)']] },
         { k: 'smtp.username', label: 'Username', ph: 'Often your email address', half: true },
         { k: 'smtp.password', label: 'Password', secret: 'smtp.password_set', half: true, pw: true },
-        { k: 'smtp.from', label: 'From', ph: 'Fox Bridge <bridge@example.com>',
+        { k: 'smtp.from', label: 'From', ph: 'FoxTrack Bridge <bridge@example.com>',
           tip: 'The sender address. Many providers only allow your own address here.' },
         { k: 'target', label: 'Send to', ph: 'you@example.com, partner@example.com',
           tip: 'One or more addresses, separated by commas.' },
@@ -519,7 +519,7 @@ async function nfToggle(ch, btn) {
         ch.enabled = on; // only the row changes, so an open editor keeps what was typed
     } catch (e) {
         btn.setAttribute('aria-checked', on ? 'false' : 'true');
-        toast(e.message, 'error');
+        toast(friendlyError(e.message), 'error');
     } finally { NF.busy = false; }
 }
 
@@ -566,7 +566,7 @@ async function nfTest(card, ch, btn) {
             out.textContent = fill('Test sent. Check {0}.', nfService(ch.kind).name);
         } else {
             out.className = 'nf-result mt-4 text-danger';
-            out.textContent = r.error || 'The test failed.';
+            out.textContent = (r.error ? friendlyError(r.error) : 'The test failed.');
         }
         if (!ch._draft) { ch.last = { time: Math.floor(Date.now() / 1000), ok: !!r.ok, error: r.error }; nfUpdateRow(ch); }
     } catch (e) {
@@ -614,7 +614,7 @@ function nfDelete(ch) {
                     NF.pending.delete(id);
                     NF.chs.forEach(c => { if (c.id === id) c._deleted = false; });
                     nfRender();
-                    toast('Could not remove ' + nfTitle(ch) + ': ' + e.message, 'error');
+                    toast('Could not remove ' + nfTitle(ch) + ': ' + friendlyError(e.message), 'error');
                 } finally { NF.busy = false; }
             })();
         },
