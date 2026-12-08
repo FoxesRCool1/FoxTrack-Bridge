@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"foxtrack-bridge/capture"
 	"foxtrack-bridge/config"
 	mqttpkg "foxtrack-bridge/mqtt"
 )
@@ -60,14 +61,32 @@ func useRTSP(p config.Printer) bool {
 	return rtspModel(model, p.Serial)
 }
 
-// rtspModel decides from the reported model name, and from the serial number's
-// model prefix when the name is missing or not one it knows.
+// rtspModel decides from the serial number's model prefix (the most complete
+// table), and from the reported model name when the prefix is missing or not
+// one it knows.
 func rtspModel(model, serial string) bool {
-	if rtsp, known := modelCamera(model); known {
+	if rtsp, known := modelCamera(mqttpkg.ModelFromSerial(serial)); known {
 		return rtsp
 	}
-	rtsp, _ := modelCamera(mqttpkg.ModelFromSerial(serial))
+	rtsp, _ := modelCamera(model)
 	return rtsp
+}
+
+// installSnapshotSource gives the mqtt package's FoxTrack snapshot loop the
+// same camera code the dashboard uses: one RTSP frame through ffmpeg for X1,
+// H2 and P2S, the port-6000 stream for A1 and P1. No port-6000 attempt is
+// made on an RTSP model.
+func installSnapshotSource() {
+	mqttpkg.SetSnapshotSource(func(ctx context.Context, p mqttpkg.Printer) ([]byte, error) {
+		cp := config.Printer{Name: p.Name, IP: p.IP, Serial: p.Serial, LANCode: p.LANCode}
+		if !useRTSP(cp) {
+			return capture.BambuFrame(p.IP, p.LANCode, p.Name)
+		}
+		if ffmpegPath() == "" {
+			return nil, mqttpkg.ErrSnapshotNeedsFFmpeg
+		}
+		return rtspSnapshot(ctx, cp, p.IP)
+	})
 }
 
 // modelCamera classifies "X1 Carbon", "Bambu Lab H2D", "P1S" and the like.
@@ -515,18 +534,13 @@ func rtspCameraStream(w http.ResponseWriter, r *http.Request, p config.Printer, 
 	w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary="+boundary)
 	w.Header().Set("Cache-Control", "no-cache, no-store")
 	w.WriteHeader(http.StatusOK)
-	flusher, _ := w.(http.Flusher)
+	rc := http.NewResponseController(w)
 
 	stall := time.NewTimer(rtspViewerStall)
 	defer stall.Stop()
 	for {
-		fmt.Fprintf(w, "--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", boundary, len(frame))
-		if _, err := w.Write(frame); err != nil {
-			return // client disconnected
-		}
-		fmt.Fprint(w, "\r\n")
-		if flusher != nil {
-			flusher.Flush()
+		if err := writeMJPEGFrame(w, rc, boundary, frame); err != nil {
+			return // client disconnected or stopped reading; the deferred close frees the feed
 		}
 		stall.Reset(rtspViewerStall)
 		select {

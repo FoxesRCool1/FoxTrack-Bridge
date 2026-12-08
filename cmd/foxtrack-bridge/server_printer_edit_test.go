@@ -445,7 +445,7 @@ func TestProxyBambuCamera_NoPictureReturns502(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	start := time.Now()
-	proxyBambuCamera(rec, addr, "code", "P")
+	proxyBambuCamera(rec, httptest.NewRequest("GET", "/", nil), addr, "code", "P")
 
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d, want 502", rec.Code)
@@ -468,7 +468,7 @@ func TestProxyBambuCamera_NoAnswerNamesLiveview(t *testing.T) {
 	l.Close()
 
 	rec := httptest.NewRecorder()
-	proxyBambuCamera(rec, addr, "code", "P")
+	proxyBambuCamera(rec, httptest.NewRequest("GET", "/", nil), addr, "code", "P")
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d, want 502", rec.Code)
 	}
@@ -493,7 +493,7 @@ func TestProxyBambuCamera_StreamsJPEGAfterAuth(t *testing.T) {
 	})
 
 	rec := httptest.NewRecorder()
-	proxyBambuCamera(rec, addr, "code", "P")
+	proxyBambuCamera(rec, httptest.NewRequest("GET", "/", nil), addr, "code", "P")
 
 	auth := <-gotAuth
 	if auth == nil {

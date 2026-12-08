@@ -73,6 +73,7 @@ func wirePlugs() {
 		return busy, s.NozzleTemp, true
 	})
 	mqttpkg.SetPlugSource(plugs.Current, plugs.PrintEnergy)
+	installSnapshotSource()
 }
 
 // isPlugCommand reports whether a command is for the printer's plug rather

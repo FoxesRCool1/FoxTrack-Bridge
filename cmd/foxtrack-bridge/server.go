@@ -1,10 +1,7 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"crypto/tls"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"foxtrack-bridge/backup"
+	"foxtrack-bridge/capture"
 	"foxtrack-bridge/config"
 	"foxtrack-bridge/costs"
 	"foxtrack-bridge/history"
@@ -999,7 +997,7 @@ func handleCamera(w http.ResponseWriter, r *http.Request) {
 		rtspCameraStream(w, r, found, ip)
 		return
 	}
-	bambuCameraStream(w, ip, found.LANCode, printerName)
+	bambuCameraStream(w, r, ip, found.LANCode, printerName)
 }
 
 // bambuCameraStream proxies a BambuLab printer camera using the proprietary binary
@@ -1019,8 +1017,8 @@ func handleCamera(w http.ResponseWriter, r *http.Request) {
 // Only the A1 and P1 series serve this protocol. The X1 and H2 series stream
 // RTSP on port 322 instead: handleCamera sends those models to rtspCameraStream
 // (camera_rtsp.go) before this function is reached.
-func bambuCameraStream(w http.ResponseWriter, ip, lanCode, printerName string) {
-	proxyBambuCamera(w, net.JoinHostPort(ip, "6000"), lanCode, printerName)
+func bambuCameraStream(w http.ResponseWriter, r *http.Request, ip, lanCode, printerName string) {
+	proxyBambuCamera(w, r, net.JoinHostPort(ip, "6000"), lanCode, printerName)
 }
 
 // bambuFirstFrameTimeout bounds the wait for the first picture. A printer can
@@ -1039,62 +1037,53 @@ const bambuCameraNoFrames = "the printer accepted the camera connection but sent
 // reached at all (a missing ffmpeg has its own message, rtspNeedsFFmpeg).
 const bambuCameraNoAnswer = "The camera did not answer. Turn on Liveview on the printer."
 
-func proxyBambuCamera(w http.ResponseWriter, addr, lanCode, printerName string) {
-	conn, err := tls.DialWithDialer(
-		&net.Dialer{Timeout: 5 * time.Second},
-		"tcp",
-		addr,
-		&tls.Config{InsecureSkipVerify: true},
-	)
+// cameraWriteTimeout is how long one picture may take to reach the viewer. A
+// phone that went to sleep stops reading without closing the connection, and
+// without a limit the write blocks forever, holding the printer's one camera
+// session (or an ffmpeg). A variable so tests can shorten it.
+var cameraWriteTimeout = 10 * time.Second
+
+// writeMJPEGFrame sends one picture of a multipart stream, each write limited
+// by cameraWriteTimeout. A ResponseWriter that cannot set a deadline (a test
+// recorder) is written without one.
+func writeMJPEGFrame(w http.ResponseWriter, rc *http.ResponseController, boundary string, frame []byte) error {
+	_ = rc.SetWriteDeadline(time.Now().Add(cameraWriteTimeout))
+	if _, err := fmt.Fprintf(w, "--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", boundary, len(frame)); err != nil {
+		return err
+	}
+	if _, err := w.Write(frame); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprint(w, "\r\n"); err != nil {
+		return err
+	}
+	return rc.Flush()
+}
+
+func proxyBambuCamera(w http.ResponseWriter, r *http.Request, addr, lanCode, printerName string) {
+	stream, err := capture.DialBambu(addr, lanCode)
 	if err != nil {
-		log.Printf("[camera/%s] connect: %v", printerName, err)
+		log.Printf("[camera/%s] %v", printerName, err)
 		writeErr(w, http.StatusBadGateway, bambuCameraNoAnswer)
 		return
 	}
-	defer conn.Close()
-
-	// 80-byte binary auth payload, not JSON.
-	auth := make([]byte, 80)
-	binary.LittleEndian.PutUint32(auth[0:4], 0x40)   // magic
-	binary.LittleEndian.PutUint32(auth[4:8], 0x3000) // command
-	// bytes [8:16] remain zero (padding)
-	copy(auth[16:48], []byte("bblp"))  // username field, NUL-padded to 32 bytes
-	copy(auth[48:80], []byte(lanCode)) // password field, NUL-padded to 32 bytes
-
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
-	if _, err := conn.Write(auth); err != nil {
-		log.Printf("[camera/%s] auth write: %v", printerName, err)
-		writeErr(w, http.StatusBadGateway, bambuCameraNoAnswer)
-		return
-	}
-	reader := bufio.NewReader(conn)
-	hdr := make([]byte, 16)
-	// readJPEG returns the next JPEG frame, skipping non-JPEG payloads (some
-	// frames are metadata, not images).
-	readJPEG := func() ([]byte, error) {
-		for {
-			// 16-byte frame header: bytes [0:4] = LE u32 JPEG payload size.
-			if _, err := io.ReadFull(reader, hdr); err != nil {
-				return nil, fmt.Errorf("header read: %w", err)
-			}
-			frameSize := binary.LittleEndian.Uint32(hdr[0:4])
-			if frameSize == 0 || frameSize > 10<<20 {
-				return nil, fmt.Errorf("invalid frame size %d", frameSize)
-			}
-			frame := make([]byte, frameSize)
-			if _, err := io.ReadFull(reader, frame); err != nil {
-				return nil, fmt.Errorf("frame read: %w", err)
-			}
-			if frameSize >= 2 && frame[0] == 0xFF && frame[1] == 0xD8 {
-				return frame, nil
-			}
+	defer stream.Close()
+	// Reads block on the printer: closing the connection is how a viewer that
+	// left ends the wait.
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-r.Context().Done():
+			stream.Close()
+		case <-done:
 		}
-	}
+	}()
 
 	// Wait for the first picture before answering, so a printer that sends
 	// nothing produces an error the dashboard can show instead of a spinner.
-	conn.SetReadDeadline(time.Now().Add(bambuFirstFrameTimeout))
-	frame, err := readJPEG()
+	stream.SetReadDeadline(time.Now().Add(bambuFirstFrameTimeout))
+	frame, err := stream.Next()
 	if err != nil {
 		log.Printf("[camera/%s] no picture from the printer: %v", printerName, err)
 		writeErr(w, http.StatusBadGateway, bambuCameraNoFrames)
@@ -1106,20 +1095,17 @@ func proxyBambuCamera(w http.ResponseWriter, addr, lanCode, printerName string) 
 	w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary="+boundary)
 	w.Header().Set("Cache-Control", "no-cache, no-store")
 	w.WriteHeader(http.StatusOK)
-	flusher, _ := w.(http.Flusher)
+	rc := http.NewResponseController(w)
 
 	for {
-		fmt.Fprintf(w, "--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", boundary, len(frame))
-		if _, err := w.Write(frame); err != nil {
-			return // client disconnected
+		if err := writeMJPEGFrame(w, rc, boundary, frame); err != nil {
+			return // client disconnected or stopped reading
 		}
-		fmt.Fprint(w, "\r\n")
-		if flusher != nil {
-			flusher.Flush()
-		}
-		conn.SetReadDeadline(time.Now().Add(bambuFrameStallTimeout))
-		if frame, err = readJPEG(); err != nil {
-			log.Printf("[camera/%s] %v", printerName, err)
+		stream.SetReadDeadline(time.Now().Add(bambuFrameStallTimeout))
+		if frame, err = stream.Next(); err != nil {
+			if r.Context().Err() == nil {
+				log.Printf("[camera/%s] %v", printerName, err)
+			}
 			return
 		}
 	}

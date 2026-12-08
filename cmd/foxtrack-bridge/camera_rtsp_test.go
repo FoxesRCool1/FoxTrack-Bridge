@@ -62,8 +62,10 @@ func TestRTSPModel(t *testing.T) {
 		{"", "01P00A123456789", false}, // P1S
 		{"", "039abc123456789", false}, // A1
 		{"", "", false},
-		// The live model wins over the serial; a name it does not know defers to it.
-		{"P1S", "00M00A123456789", false},
+		// The serial prefix wins over the reported model; a prefix it does not know defers to the model.
+		{"P1S", "00M00A123456789", true},
+		{"X1C", "01P00A123456789", false},
+		{"X1 Carbon", "ZZZ00A123456789", true},
 		{"O1D", "094abc123456789", true},
 		{"Klipper", "", false},
 	}
