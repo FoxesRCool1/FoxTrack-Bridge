@@ -172,9 +172,9 @@ func TestSendHistoryAndSnapshot_SkippedIsAProblemNotRetried(t *testing.T) {
 	defer srv.Close()
 	defer useTestServer(t, srv)()
 
-	err := doSendHistory("tok", srv.URL, HistoryPayload{PrinterName: "Prusa", Serial: "ID-1", Result: "finished"})
-	if !errors.Is(err, errNotRetryable) {
-		t.Fatalf("a skipped history post must not be retried, got %v", err)
+	oc, _ := postHistory("tok", srv.URL, HistoryPayload{PrinterName: "Prusa", Serial: "ID-1", Result: "finished"})
+	if oc != outSkipped {
+		t.Fatalf("a skipped history post is a final answer, got outcome %v", oc)
 	}
 	p := RelayHealth()
 	if p == nil || p.Kind != "unknown_printer" || p.Printer != "Prusa" || !strings.Contains(p.Message, "has no device for this printer yet") {
@@ -182,12 +182,12 @@ func TestSendHistoryAndSnapshot_SkippedIsAProblemNotRetried(t *testing.T) {
 	}
 
 	SendHistory("tok", srv.URL, HistoryPayload{PrinterName: "Prusa", Serial: "ID-1", Result: "finished"})
-	if pendingHistoryRetries.Load() != 0 {
-		t.Errorf("a skipped history post entered the retry queue")
+	if n := OutboxPending(); n != 0 {
+		t.Errorf("a skipped history post stayed in the outbox (%d)", n)
 	}
 
 	clearRelayProblems()
-	err = SendSnapshot("tok", srv.URL, "ID-2", "Voron", []byte{0xff, 0xd8, 0xff})
+	err := SendSnapshot("tok", srv.URL, "ID-2", "Voron", []byte{0xff, 0xd8, 0xff})
 	if !errors.Is(err, errNotRetryable) {
 		t.Fatalf("a skipped snapshot must report the refusal, got %v", err)
 	}

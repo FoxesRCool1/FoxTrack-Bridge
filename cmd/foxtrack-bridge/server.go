@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"foxtrack-bridge/internal/lifecycle"
 	"io"
 	"log"
 	"net"
@@ -93,7 +94,7 @@ func StartServer(port int, onListening func()) error {
 	ln, err := listenWithRetry(fmt.Sprintf("%s:%d", bindHost, port), listenWait)
 	if err != nil {
 		err = portError{port: port, err: err}
-		log.Print(err)
+		reportStartupError(err.Error())
 		return err
 	}
 
@@ -106,16 +107,17 @@ func StartServer(port int, onListening func()) error {
 		} else if !errors.Is(err, config.ErrCorrupt) {
 			// Unreadable, not unparseable (permissions, a directory in the
 			// way): the file may be fine, so leave it alone and stop.
-			log.Fatalf("ERROR: the config file could not be read (%v); refusing to start with an empty config; fix the file's permissions and start the Bridge again", err)
+			return serveStartupError(ln, fmt.Sprintf("The config file could not be read (%v). The Bridge will not start with an empty config. Fix the file's permissions and start FoxTrack Bridge again.", err), onListening)
 		} else {
 			// The file exists but failed to load. Never start with an empty
 			// config in that case, because a later save would overwrite the user's
 			// printers. Move the bad file aside first.
 			backup, backupErr := config.BackupCorrupt()
 			if backupErr != nil {
-				log.Fatalf("ERROR: config failed to load (%v) and could not be backed up (%v); refusing to start with an empty config; fix or move the file manually", err, backupErr)
+				return serveStartupError(ln, fmt.Sprintf("The config file failed to load (%v) and could not be backed up (%v). The Bridge will not start with an empty config. Fix or move the file by hand and start FoxTrack Bridge again.", err, backupErr), onListening)
 			}
 			log.Printf("ERROR: config failed to load (%v); the original file was backed up to %s; starting with an empty config", err, backup)
+			noteConfigReset(backup, time.Now())
 		}
 		cfg = &config.Config{Printers: []config.Printer{}}
 		if newConfig {
@@ -125,6 +127,7 @@ func StartServer(port int, onListening func()) error {
 			cfg = newInstallConfig()
 		}
 	}
+	clearStartupError()
 
 	// Normally main already did this before the config loaded (setupLogging);
 	// a caller that did not still gets the UI stream.
@@ -164,6 +167,7 @@ func StartServer(port int, onListening func()) error {
 	go autoUpdateLoop()
 	go pollBridgeCommands()
 	go backup.Loop()
+	startOutbox()
 	startEventWatcher()
 	runStartupHooks()
 
@@ -196,6 +200,8 @@ func StartServer(port int, onListening func()) error {
 	http.HandleFunc("/api/history", handleHistory)                       // GET all history records
 	http.HandleFunc("/api/history/", handleHistoryByPrinter)             // GET /api/history/{name}
 	http.HandleFunc("POST /api/history/note", handleHistoryNote)         // POST: set a note on one record
+	http.HandleFunc("GET /api/history/samples", handleHistorySamples)    // GET: one record's temperature samples
+	http.HandleFunc("POST /api/history/recover", handleHistoryRecover)   // POST: merge old history files back in
 	http.HandleFunc("/api/cloud/", handleCloud)                          // Bambu Cloud account: status, login, verify, token, devices, unlink, retry
 	http.HandleFunc("/api/ai/settings", handleAISettings)                // GET/POST: assistant provider settings
 	http.HandleFunc("/api/ai/models", handleAIModels)                    // POST: list a provider's models
@@ -226,6 +232,10 @@ func StartServer(port int, onListening func()) error {
 // swaps it to see that a Bridge without its port connects to nothing.
 var connectPrinters = syncPrinterConnections
 
+// preRestartTimeout bounds the hooks that run before an update restart
+// (outbox flush, lock release): a stuck hook must not block the update.
+const preRestartTimeout = 10 * time.Second
+
 // listenWait is how long StartServer waits for a port that is still in use.
 var listenWait = 8 * time.Second
 
@@ -237,7 +247,7 @@ type portError struct {
 
 func (e portError) Error() string {
 	if addrInUse(e.err) {
-		return fmt.Sprintf("Port %d is in use. Close the other program, or start the Bridge with --port or FOXTRACK_BRIDGE_PORT.", e.port)
+		return fmt.Sprintf("Port %d is already in use. Close the other program and start FoxTrack Bridge again. To use a different port, see the README.", e.port)
 	}
 	return fmt.Sprintf("Could not open port %d (%v).", e.port, e.err)
 }
@@ -841,7 +851,9 @@ func handleUpdateRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	lifecycle.RunPreRestart(preRestartTimeout)
 	if err := update.RestartToApply(); err != nil {
+		lifecycle.RunRestartAborted()
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
@@ -1241,6 +1253,16 @@ type redactedConfig struct {
 	// VirtualPrinter is shown without its key; POST /api/virtual-printer/key
 	// returns it for the Show key button.
 	VirtualPrinter *redactedVirtualPrinter `json:"virtual_printer,omitempty"`
+	// SettingsNotSaved is true while the last save failed because the settings
+	// file or its folder is read-only (see settingsNotSaved). It is a live flag,
+	// never stored in config.json.
+	SettingsNotSaved bool `json:"settings_not_saved,omitempty"`
+	// ConfigRecovered is set when config.json was damaged and a backup was
+	// restored at startup (backups_routes.go). Never stored.
+	ConfigRecovered *configRecoveredInfo `json:"config_recovered,omitempty"`
+	// ConfigReset is set when config.json was damaged and nothing could be
+	// restored, so the Bridge started with no printers. Never stored.
+	ConfigReset *configResetInfo `json:"config_reset,omitempty"`
 }
 
 type redactedVirtualPrinter struct {
@@ -1512,6 +1534,7 @@ func redactConfig(cfg *config.Config) redactedConfig {
 	if v := cfg.VirtualPrinter; v != nil {
 		out.VirtualPrinter = &redactedVirtualPrinter{Enabled: v.Enabled, Port: v.Port, APIKeySet: v.APIKey != ""}
 	}
+	out.SettingsNotSaved = settingsNotSaved.Load()
 	return out
 }
 
@@ -1714,9 +1737,11 @@ func resolveConfigUpdate(old *config.Config, body []byte) (*config.Config, error
 	}
 	switch {
 	case !printersPresent:
-		// Partial update: never touch printers. Copy so old is never aliased.
+		// Partial update: never touch printers. A deep copy, so old is never
+		// aliased: applyStoredSecrets normalizes each printer's Plug, and a
+		// shared Plug would be rewritten under readers holding old.
 		if old != nil {
-			newCfg.Printers = append([]config.Printer(nil), old.Printers...)
+			newCfg.Printers = old.Clone().Printers
 		}
 	case len(newCfg.Printers) == 0 && old != nil && len(old.Printers) > 0 && !meta.ConfirmClearPrinters:
 		return nil, errRefuseClearPrinters
@@ -1748,6 +1773,8 @@ func resolveConfigUpdate(old *config.Config, body []byte) (*config.Config, error
 		newCfg.APIKey, newCfg.FoxTrack2APIKey = "", ""
 	}
 	config.KeepFeatureBlocks(&newCfg, old)
+	// Keys this build does not know (written by a newer one) stay as they were.
+	config.CarryUnknown(&newCfg, old)
 	return &newCfg, nil
 }
 
@@ -1759,18 +1786,20 @@ func handleConfig(w http.ResponseWriter, r *http.Request) {
 	case "GET":
 		configMutex.RLock()
 		defer configMutex.RUnlock()
-		json.NewEncoder(w).Encode(redactConfig(configStore))
+		out := redactConfig(configStore)
+		out.ConfigRecovered = recoveredInfo()
+		out.ConfigReset = configResetState()
+		json.NewEncoder(w).Encode(out)
 	case "POST":
 		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		configMutex.Lock()
-		oldCfg := configStore
-		newCfg, err := resolveConfigUpdate(oldCfg, body)
+		ch, err := changeConfig(func(old *config.Config) (*config.Config, error) {
+			return resolveConfigUpdate(old, body)
+		})
 		if err != nil {
-			configMutex.Unlock()
 			if errors.Is(err, errRefuseClearPrinters) || errors.Is(err, errDuplicatePrinterName) {
 				writeErr(w, http.StatusConflict, err.Error())
 			} else {
@@ -1778,12 +1807,9 @@ func handleConfig(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		configStore = newCfg
-		logging.SetConfigDebug(newCfg.DebugLog)
-		snapshot := newCfg.Clone()
-		configMutex.Unlock()
+		oldCfg, snapshot, saveErr := ch.Old, ch.Saved, ch.SaveErr
+		logging.SetConfigDebug(snapshot.DebugLog)
 		syncPrinterConnections(oldCfg, snapshot)
-		saveErr := config.SaveConfig(snapshot)
 		if oldCfg == nil || oldCfg.FoxTrack2APIKey != snapshot.FoxTrack2APIKey {
 			// A new or removed token: the old token's refusals no longer apply.
 			webhook.ResetRelayHealth()
@@ -1864,35 +1890,31 @@ func handlePrinters(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		configMutex.Lock()
-		// The same machine saved twice would open two connections to it.
-		if dup, ok := alreadyAdded(configStore.Printers, p); ok {
-			configMutex.Unlock()
-			writeErr(w, http.StatusConflict, duplicatePrinterError{name: dup.Name}.Error())
+		ch, err := editConfig(func(next *config.Config) error {
+			// The same machine saved twice would open two connections to it.
+			if dup, ok := alreadyAdded(next.Printers, p); ok {
+				return &configRefusal{http.StatusConflict, duplicatePrinterError{name: dup.Name}.Error()}
+			}
+			if hasDuplicateName(next.Printers, p) {
+				return &configRefusal{http.StatusConflict, fmt.Sprintf("a printer named %q already exists; printer names must be unique", p.Name)}
+			}
+			if owner, ok := previousNameOwner(next.Printers, p.Name); ok {
+				return &configRefusal{http.StatusConflict, fmt.Sprintf("%q is an old name of printer %q, and its print history is filed under that name; choose another name", p.Name, owner)}
+			}
+			// Server-generated only: a client-supplied id is never trusted on
+			// create, so "generated once on creation" is an actual guarantee.
+			p.ID = config.NewPrinterID()
+			// next is a copy with its own printer list: an append cannot write
+			// into the array the stored config shares with readers.
+			next.Printers = append(next.Printers, p)
+			return nil
+		})
+		var refusal *configRefusal
+		if errors.As(err, &refusal) {
+			writeErr(w, refusal.status, refusal.msg)
 			return
 		}
-		if hasDuplicateName(configStore.Printers, p) {
-			configMutex.Unlock()
-			writeErr(w, http.StatusConflict, fmt.Sprintf("a printer named %q already exists; printer names must be unique", p.Name))
-			return
-		}
-		if owner, ok := previousNameOwner(configStore.Printers, p.Name); ok {
-			configMutex.Unlock()
-			writeErr(w, http.StatusConflict, fmt.Sprintf("%q is an old name of printer %q, and its print history is filed under that name; choose another name", p.Name, owner))
-			return
-		}
-		// Server-generated only: a client-supplied id is never trusted on
-		// create, so "generated once on creation" is an actual guarantee.
-		p.ID = config.NewPrinterID()
-		// A new config with its own printer list: an append could write into
-		// the array the stored config shares with readers.
-		next := configStore.Clone()
-		next.Printers = append(next.Printers, p)
-		configStore = next
-		cfg := configStore.Clone()
-		configMutex.Unlock()
-
-		saveErr := config.SaveConfig(cfg)
+		cfg, saveErr := ch.Saved, ch.SaveErr
 		if p.IsCloud() {
 			syncCloud(cfg)
 		} else if isBambuPrinterConfig(p) {
@@ -1946,41 +1968,41 @@ func handlePrinterByName(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "missing printer id or name")
 			return
 		}
-		configMutex.Lock()
-		matchByID := false
-		for _, p := range configStore.Printers {
-			if p.ID != "" && p.ID == token {
-				matchByID = true
-				break
+		var snapshot config.Printer
+		ch, err := editConfig(func(next *config.Config) error {
+			matchByID := false
+			for _, p := range next.Printers {
+				if p.ID != "" && p.ID == token {
+					matchByID = true
+					break
+				}
 			}
-		}
-		// Edit a copy and swap it in: readers may hold the stored config
-		// after releasing the lock, so it is never edited in place.
-		next := configStore.Clone()
-		var matched *config.Printer
-		for i := range next.Printers {
-			matches := next.Printers[i].Name == token
-			if matchByID {
-				matches = next.Printers[i].ID == token
+			var matched *config.Printer
+			for i := range next.Printers {
+				matches := next.Printers[i].Name == token
+				if matchByID {
+					matches = next.Printers[i].ID == token
+				}
+				if matches {
+					matched = &next.Printers[i]
+					break
+				}
 			}
-			if matches {
-				matched = &next.Printers[i]
-				break
+			if matched == nil {
+				return &configRefusal{http.StatusNotFound, "printer not found"}
 			}
-		}
-		if matched == nil {
-			configMutex.Unlock()
-			writeErr(w, http.StatusNotFound, "printer not found")
+			matched.CameraHidden = *pb.CameraHidden
+			snapshot = *matched
+			return nil
+		})
+		var refusal *configRefusal
+		if errors.As(err, &refusal) {
+			writeErr(w, refusal.status, refusal.msg)
 			return
 		}
-		matched.CameraHidden = *pb.CameraHidden
-		snapshot := *matched
-		configStore = next
-		cfg := configStore.Clone()
-		configMutex.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		if err := config.SaveConfig(cfg); err != nil {
-			writeSaveFailed(w, err)
+		if ch.SaveErr != nil {
+			writeSaveFailed(w, ch.SaveErr)
 			return
 		}
 		json.NewEncoder(w).Encode(redactPrinter(snapshot))
@@ -1996,62 +2018,65 @@ func handlePrinterByName(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	configMutex.Lock()
-	matchByID := false
-	for _, p := range configStore.Printers {
-		if p.ID != "" && p.ID == token {
-			matchByID = true
-			break
-		}
-	}
-	if !matchByID {
-		// A name two printers share does not say which one to delete.
-		sameName := 0
-		for _, p := range configStore.Printers {
-			if p.Name == token {
-				sameName++
-			}
-		}
-		if sameName > 1 {
-			configMutex.Unlock()
-			writeErr(w, http.StatusConflict, "Two printers have this name. Rename one of them first.")
-			return
-		}
-	}
-	// Work on a copy: other goroutines read the stored config's blocks after
-	// releasing the lock (dispatchNotification), so they are replaced, never
-	// edited in place.
-	next := configStore.Clone()
 	var removedNames []string
 	removedIDs := map[string]bool{}
-	printers := make([]config.Printer, 0, len(next.Printers))
-	for _, p := range next.Printers {
-		matches := p.Name == token
-		if matchByID {
-			matches = p.ID == token
-		}
-		if matches {
-			removedNames = append(removedNames, p.Name)
-			if p.ID != "" {
-				removedIDs[p.ID] = true
+	ch, err := editConfig(func(next *config.Config) error {
+		matchByID := false
+		for _, p := range next.Printers {
+			if p.ID != "" && p.ID == token {
+				matchByID = true
+				break
 			}
-			continue
 		}
-		printers = append(printers, p)
-	}
-	if len(removedNames) == 0 {
-		// Nothing matched: leave the stored config exactly as it was and say
-		// so, rather than reporting a delete that never happened.
-		configMutex.Unlock()
-		writeErr(w, http.StatusNotFound, "printer not found")
+		if !matchByID {
+			// A name two printers share does not say which one to delete.
+			sameName := 0
+			for _, p := range next.Printers {
+				if p.Name == token {
+					sameName++
+				}
+			}
+			if sameName > 1 {
+				return &configRefusal{http.StatusConflict, "Two printers have this name. Rename one of them first."}
+			}
+		}
+		printers := make([]config.Printer, 0, len(next.Printers))
+		for _, p := range next.Printers {
+			matches := p.Name == token
+			if matchByID {
+				matches = p.ID == token
+			}
+			if matches {
+				removedNames = append(removedNames, p.Name)
+				if p.ID != "" {
+					removedIDs[p.ID] = true
+				}
+				continue
+			}
+			printers = append(printers, p)
+		}
+		if len(removedNames) == 0 {
+			// Nothing matched: leave the stored config exactly as it was and say
+			// so, rather than reporting a delete that never happened.
+			return &configRefusal{http.StatusNotFound, "printer not found"}
+		}
+		// A copy of config.json as it is now, so a delete made by mistake can be
+		// undone. A failed copy is logged and never stops the delete.
+		if path, err := backup.SnapshotConfig(config.ConfigDir(), "delete", time.Now()); err != nil {
+			log.Printf("[config] config.json copy before deleting a printer (%q) did not complete cleanly: %v", path, err)
+		} else if path != "" {
+			log.Printf("[config] config.json copied to %s before deleting %s", path, strings.Join(removedNames, ", "))
+		}
+		next.Printers = printers
+		forgetPrinterIDs(next, removedIDs)
+		return nil
+	})
+	var refusal *configRefusal
+	if errors.As(err, &refusal) {
+		writeErr(w, refusal.status, refusal.msg)
 		return
 	}
-	next.Printers = printers
-	forgetPrinterIDs(next, removedIDs)
-	configStore = next
-	cfg := configStore.Clone()
-	configMutex.Unlock()
-	saveErr := config.SaveConfig(cfg)
+	cfg, saveErr := ch.Saved, ch.SaveErr
 	if saveErr == nil {
 		queueForget(removedIDs) // a delete that was not saved comes back on restart, with its queue
 	}
@@ -2390,11 +2415,14 @@ func handleEditPrinter(w http.ResponseWriter, r *http.Request, token string) {
 	}
 	busy := printingPrinterNames()
 
-	configMutex.Lock()
-	oldCfg := configStore
-	newCfg, idx, err := applyPrinterEdit(oldCfg, token, edit, func(name string) bool { return busy[name] })
+	var idx int
+	ch, err := changeConfig(func(old *config.Config) (*config.Config, error) {
+		var next *config.Config
+		var err error
+		next, idx, err = applyPrinterEdit(old, token, edit, func(name string) bool { return busy[name] })
+		return next, err
+	})
 	if err != nil {
-		configMutex.Unlock()
 		status := http.StatusBadRequest
 		switch {
 		case errors.Is(err, errPrinterNotFound):
@@ -2406,13 +2434,10 @@ func handleEditPrinter(w http.ResponseWriter, r *http.Request, token string) {
 		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
 	}
-	before := oldCfg.Printers[idx]
-	configStore = newCfg
-	snapshot := newCfg.Clone()
-	configMutex.Unlock()
-
+	before := ch.Old.Printers[idx]
+	snapshot := ch.Saved
 	after := snapshot.Printers[idx]
-	saveErr := config.SaveConfig(snapshot)
+	saveErr := ch.SaveErr
 	reconnectEditedPrinter(before, after, snapshot)
 	plugs.Sync(snapshot.Printers)
 	if saveErr != nil {
@@ -2576,7 +2601,9 @@ func printerIsBambu(name string) bool {
 	return false
 }
 
-// handleHistory returns all print history records as JSON.
+// handleHistory returns one page of the print history, newest first, without
+// temperature samples: GET /api/history?offset=&limit=&printer=
+// The reply is {records, total, offset, limit, pending[, costs, currency]}.
 func handleHistory(w http.ResponseWriter, r *http.Request) {
 	jsonHeaders(w)
 	if r.Method == "OPTIONS" {
@@ -2586,7 +2613,8 @@ func handleHistory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	records, err := history.Load()
+	offset, limit, printer := historyPageParams(r)
+	records, total, err := history.Page(offset, limit, printer)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
@@ -2594,7 +2622,10 @@ func handleHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	// costs[i] prices records[i] with the Costs settings; currency is what
 	// the user typed. Both are empty until prices are set.
-	out := map[string]interface{}{"records": records}
+	out := map[string]interface{}{
+		"records": records, "total": total, "offset": offset, "limit": limit,
+		"pending": history.PendingCount(),
+	}
 	configMutex.RLock()
 	if c := configStore.Costs; c != nil {
 		bs := make([]costs.Breakdown, len(records))
@@ -2718,7 +2749,11 @@ func applyStagedUpdate(idleWait time.Duration) bool {
 		return false
 	}
 	log.Printf("[auto-update] update staged; restarting to apply it")
+	// Separate hooks (outbox flush, instance lock release) run after the idle
+	// wait above and are undone if the restart fails.
+	lifecycle.RunPreRestart(preRestartTimeout)
 	if err := updateRestart(); err != nil {
+		lifecycle.RunRestartAborted()
 		log.Printf("[auto-update] restart failed: %v", err)
 		return false
 	}

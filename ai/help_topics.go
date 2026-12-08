@@ -380,8 +380,8 @@ Pause, resume, stop and light commands sent from FoxTrack reach the Bridge withi
 	{
 		ID:       "config-files",
 		Title:    "Where settings and history are stored",
-		Keywords: []string{"config", "config.json", "history.json", "queue.json", "file", "location", "folder", "directory", "backup", "backups", "corrupt", "lost", "missing", "printers gone", "port"},
-		Body: `The Bridge stores config.json, history.json and queue.json (the print queue) in the standard per-user configuration directory:
+		Keywords: []string{"config", "config.json", "history.json", "history.jsonl", "data-dir", "queue.json", "file", "location", "folder", "directory", "backup", "backups", "corrupt", "lost", "missing", "printers gone", "port"},
+		Body: `The Bridge stores config.json, history.jsonl (print history) and queue.json (the print queue) in the standard per-user configuration directory, or in the folder given with --data-dir or FOXTRACK_BRIDGE_DATA_DIR:
 
 - Linux: ~/.config/FoxTrack-Bridge/ (or $XDG_CONFIG_HOME/FoxTrack-Bridge if set)
 - macOS: ~/Library/Application Support/FoxTrack-Bridge/
@@ -389,9 +389,11 @@ Pause, resume, stop and light commands sent from FoxTrack reach the Bridge withi
 
 If config.json is not found there, the older location (the executable's directory, then config/config.json) is read automatically and migrated on the next save. This fallback is config-only. history.json has no equivalent, so history written by a very old install at the legacy location does not appear after upgrading.
 
-A backups folder next to them holds a daily copy of config.json and history.json (config-YYYY-MM-DD.json, history-YYYY-MM-DD.json); the last 7 of each are kept. Settings > General > Back up and restore can restore from one of them.
+history.json is the history file older Bridges wrote. It is kept unchanged as an archive an older version can still read; prints it gains (for example after going back a version) are added to history.jsonl on the next start. Prints beyond the newest 5000 move to history-archive-<year>.jsonl. A print that could not be saved waits in pending-history.json and is retried.
 
-If one of these files fails to load, for example because it is corrupted, the Bridge renames the broken file next to itself as <name>.corrupt-<timestamp> (config.json.corrupt-<timestamp>, for example) and starts fresh. It never deletes or overwrites the original, so a broken file can always be recovered by hand.
+A backups folder next to them holds a daily copy of config.json and the history (config-YYYY-MM-DD.json, history-YYYY-MM-DD.jsonl); the last 7 of each are kept. Settings > General > Backups lists them with a Restore button.
+
+If config.json is damaged, the Bridge keeps it as config.json.corrupt-<timestamp>, restores the newest backup that has printers, and shows a banner saying so. History > Recover old history adds prints back from history.json.corrupt-* files that older versions set aside. The Bridge never deletes these files.
 
 config.json is written with file mode 0600 because it holds printer access codes and API keys.
 
@@ -415,7 +417,7 @@ On Linux the Bridge repairs its own systemd unit on startup, so the unit file do
 		ID:       "history-and-notifications",
 		Title:    "Print history, notes and notifications",
 		Keywords: []string{"history", "past prints", "record", "log", "note", "notes", "add a note", "note on a print", "comment", "csv", "export", "notification", "notify", "push", "alert", "finished", "browser", "discord", "telegram", "ntfy", "almost done", "minutes left", "quiet hours"},
-		Body: `Print history is stored locally in history.json and shown in the History view. Each record holds the printer name, file name, start and end time, duration, result (finished, cancelled or error), filament and energy when known, and temperature samples taken during the print.
+		Body: `Print history is stored locally in history.jsonl and shown in the History view. Each record holds the printer name, file name, start and end time, duration, result (finished, cancelled or error), filament and energy when known, and temperature samples taken during the print.
 
 Each print can carry a note: click the pencil on its row in History, type, and click Save (an empty note removes it). Export CSV includes the notes.
 

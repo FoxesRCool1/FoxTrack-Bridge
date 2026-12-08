@@ -448,11 +448,11 @@ func downloadAndStage(ctx context.Context, asset Asset, checksumAsset Asset, has
 	var scriptPath, binaryPath string
 	switch runtime.GOOS {
 	case "windows":
-		scriptPath, err = stageWindowsUpdate(tmpDir, tmpFile, exePath)
+		scriptPath, err = stageWindowsUpdate(tmpDir, tmpFile, exePath, relaunchArgs())
 	case "linux":
 		binaryPath, err = stageLinuxUpdate(tmpFile, exePath)
 	case "darwin":
-		scriptPath, err = stageDarwinUpdate(tmpDir, tmpFile, exePath)
+		scriptPath, err = stageDarwinUpdate(tmpDir, tmpFile, exePath, relaunchArgs())
 	default:
 		return fmt.Errorf("auto update is not supported on %s", runtime.GOOS)
 	}
@@ -479,7 +479,9 @@ func downloadAndStage(ctx context.Context, asset Asset, checksumAsset Asset, has
 	return nil
 }
 
-func stageWindowsUpdate(tmpDir, downloadPath, exePath string) (string, error) {
+// args are passed to the relaunched Bridge (see relaunchArgs), so a Bridge
+// started with --data-dir or --port comes back on the same folder and port.
+func stageWindowsUpdate(tmpDir, downloadPath, exePath string, args []string) (string, error) {
 	scriptPath := filepath.Join(tmpDir, "apply-update.bat")
 	// Mirror the Linux path: land the payload next to the target, then rename it
 	// over the old binary. A plain copy onto a running exe can fail halfway and
@@ -492,7 +494,7 @@ func stageWindowsUpdate(tmpDir, downloadPath, exePath string) (string, error) {
 		"if errorlevel 1 exit /b 1\r\n" +
 		fmt.Sprintf("move /Y \"%s\" \"%s\" > nul\r\n", stagedPath, exePath) +
 		"if errorlevel 1 exit /b 1\r\n" +
-		fmt.Sprintf("start \"\" \"%s\"\r\n", exePath)
+		fmt.Sprintf("start \"\" \"%s\"%s\r\n", exePath, prefixSpace(batchArgs(args)))
 	if err := os.WriteFile(scriptPath, []byte(script), 0600); err != nil {
 		return "", err
 	}
@@ -538,7 +540,9 @@ func copyFile(src, dst string, mode os.FileMode) error {
 	return nil
 }
 
-func stageDarwinUpdate(tmpDir, downloadPath, exePath string) (string, error) {
+// args reach the relaunched app through open --args (LaunchServices does not
+// pass this process's environment on), so --data-dir and --port survive.
+func stageDarwinUpdate(tmpDir, downloadPath, exePath string, args []string) (string, error) {
 	extractDir := filepath.Join(tmpDir, "extracted")
 	if err := unzip(downloadPath, extractDir); err != nil {
 		return "", err
@@ -564,7 +568,7 @@ func stageDarwinUpdate(tmpDir, downloadPath, exePath string) (string, error) {
 		fmt.Sprintf("cp -R \"%s\" \"%s\"\n", newApp, incoming) +
 		fmt.Sprintf("rm -rf \"%s\"\n", appPath) +
 		fmt.Sprintf("mv \"%s\" \"%s\"\n", incoming, appPath) +
-		fmt.Sprintf("open \"%s\"\n", appPath)
+		fmt.Sprintf("open \"%s\"%s\n", appPath, openArgs(args))
 	if err := os.WriteFile(scriptPath, []byte(script), 0755); err != nil {
 		return "", err
 	}
@@ -794,4 +798,21 @@ func findAppBundle(root string) (string, error) {
 		return "", fmt.Errorf("no .app bundle found in downloaded update")
 	}
 	return appPath, nil
+}
+
+// prefixSpace puts a space before s when it is not empty.
+func prefixSpace(s string) string {
+	if s == "" {
+		return ""
+	}
+	return " " + s
+}
+
+// openArgs is the tail of the macOS open command: --args and the quoted
+// arguments, or nothing when there are none.
+func openArgs(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	return " --args " + shellArgs(args)
 }

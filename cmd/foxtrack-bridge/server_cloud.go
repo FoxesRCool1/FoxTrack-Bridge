@@ -49,28 +49,20 @@ func syncCloud(cfg *config.Config) {
 // working across restarts. Called off the MQTT goroutine; the mutex is never
 // held across the save.
 func onCloudIP(serial, ip string) {
-	configMutex.Lock()
 	stale := func(p config.Printer) bool { return p.IsCloud() && p.Serial == serial && p.IP != ip }
-	changed := slices.ContainsFunc(configStore.Printers, stale)
-	var cfg *config.Config
-	if changed {
-		// Edit a copy and swap it in, as every other writer does: the
-		// stored config is never edited in place.
-		next := configStore.Clone()
+	ch, _ := editConfig(func(next *config.Config) error {
+		if !slices.ContainsFunc(next.Printers, stale) {
+			return errNoConfigChange
+		}
 		for i := range next.Printers {
 			if stale(next.Printers[i]) {
 				next.Printers[i].IP = ip
 			}
 		}
-		configStore = next
-		cfg = configStore.Clone()
-	}
-	configMutex.Unlock()
-	if !changed {
-		return
-	}
-	if err := config.SaveConfig(cfg); err != nil {
-		log.Printf("Warning: failed to save config: %v", err)
+		return nil
+	})
+	if ch.SaveErr != nil {
+		log.Printf("Warning: failed to save config: %v", ch.SaveErr)
 	}
 }
 
@@ -87,18 +79,18 @@ func cloudAccount() *config.BambuCloud {
 
 // storeCloudSession saves a fresh sign-in and (re)starts the connection.
 func storeCloudSession(sess *cloud.Session) error {
-	configMutex.Lock()
-	configStore.BambuCloud = &config.BambuCloud{
-		Region:       sess.Region,
-		Email:        sess.Email,
-		AccessToken:  sess.Token,
-		MQTTUsername: sess.Username,
-		IssuedAt:     sess.IssuedAt,
-		ExpiresAt:    sess.ExpiresAt,
-	}
-	cfg := configStore.Clone()
-	configMutex.Unlock()
-	saveErr := config.SaveConfig(cfg)
+	ch, _ := editConfig(func(next *config.Config) error {
+		next.BambuCloud = &config.BambuCloud{
+			Region:       sess.Region,
+			Email:        sess.Email,
+			AccessToken:  sess.Token,
+			MQTTUsername: sess.Username,
+			IssuedAt:     sess.IssuedAt,
+			ExpiresAt:    sess.ExpiresAt,
+		}
+		return nil
+	})
+	cfg, saveErr := ch.Saved, ch.SaveErr
 	log.Printf("[bambu-cloud] linked %s (%s); token valid until %s", sess.Email, sess.Region, time.Unix(sess.ExpiresAt, 0).Format("2006-01-02"))
 	syncCloud(cfg)
 	return saveErr
@@ -107,18 +99,20 @@ func storeCloudSession(sess *cloud.Session) error {
 // expireCloudToken marks the stored token dead after Bambu rejected it, so
 // nothing retries with it and the dashboard asks for a new sign-in.
 func expireCloudToken() {
-	configMutex.Lock()
-	if configStore.BambuCloud == nil {
-		configMutex.Unlock()
+	ch, _ := editConfig(func(next *config.Config) error {
+		if next.BambuCloud == nil {
+			return errNoConfigChange
+		}
+		next.BambuCloud.ExpiresAt = time.Now().Unix()
+		return nil
+	})
+	if ch.Saved == nil {
 		return
 	}
-	configStore.BambuCloud.ExpiresAt = time.Now().Unix()
-	cfg := configStore.Clone()
-	configMutex.Unlock()
-	if err := config.SaveConfig(cfg); err != nil {
-		log.Printf("Warning: failed to save config: %v", err)
+	if ch.SaveErr != nil {
+		log.Printf("Warning: failed to save config: %v", ch.SaveErr)
 	}
-	syncCloud(cfg)
+	syncCloud(ch.Saved)
 }
 
 type cloudStatusResponse struct {
@@ -307,11 +301,11 @@ func handleCloudUnlink(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	configMutex.Lock()
-	configStore.BambuCloud = nil
-	cfg := configStore.Clone()
-	configMutex.Unlock()
-	saveErr := config.SaveConfig(cfg)
+	ch, _ := editConfig(func(next *config.Config) error {
+		next.BambuCloud = nil
+		return nil
+	})
+	cfg, saveErr := ch.Saved, ch.SaveErr
 	syncCloud(cfg)
 	log.Printf("[bambu-cloud] account unlinked")
 	if saveErr != nil {

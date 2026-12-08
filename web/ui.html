@@ -709,6 +709,32 @@
             </div>
         </div>
     </div>
+    <!-- The settings file or its folder is read-only: every change works until
+         the Bridge restarts and is then gone. Shown while /api/config says
+         settings_not_saved. -->
+    <div id="settingsNotSaved" class="hidden px-5 pb-3">
+        <div class="rounded-lg border border-danger-50 bg-panel px-4 py-3 flex items-start gap-3">
+            <i class="fas fa-circle-exclamation text-danger mt-0.5 shrink-0"></i>
+            <div class="min-w-0">
+                <p class="text-sm font-medium leading-tight">Settings are not being saved. The settings file or its folder is read-only, so changes are lost when the Bridge restarts.</p>
+            </div>
+        </div>
+    </div>
+    <!-- config.json was damaged and the Bridge restored the newest good copy
+         from backups/ at startup. Shown on every load until dismissed. -->
+    <div id="configRecovered" class="hidden px-5 pb-3">
+        <div class="rounded-lg border border-border bg-panel px-4 py-3 flex flex-wrap items-start gap-3">
+            <i class="fas fa-triangle-exclamation text-warning mt-0.5 shrink-0"></i>
+            <div class="min-w-0 flex-1">
+                <p class="text-sm font-medium leading-tight">Your settings file was damaged</p>
+                <p id="configRecoveredMsg" class="mt-1 text-xs leading-relaxed text-text-2"></p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <button type="button" onclick="showBackups()" class="btn-outline btn-xs">Show backups</button>
+                <button type="button" onclick="dismissConfigRecovered()" class="btn-outline btn-xs">Dismiss</button>
+            </div>
+        </div>
+    </div>
     <p id="cloudNotice" class="hidden px-5 pb-3 text-xs text-warning"></p>
     <!-- No dashboard password: anyone on the network can control the printers. Stays until a password is set. -->
     <div id="noPasswordBanner" class="hidden px-5 pb-3" role="status">
@@ -750,9 +776,11 @@
             <h2 class="font-heading text-xl font-medium leading-tight">Print history</h2>
             <div class="flex items-center gap-2">
                 <button onclick="exportHistoryCsv()" class="btn-outline" id="exportCsvBtn" style="display:none">Export CSV</button>
+                <button onclick="recoverOldHistory(this)" class="btn-outline" id="recoverHistoryBtn" title="Add prints from old history files in the data folder">Recover old history</button>
                 <button onclick="refreshGlobalHistory()" class="btn-outline">Refresh</button>
             </div>
         </div>
+        <p class="text-text-2 text-xs mb-3">The newest 5000 prints are kept here; older ones are saved in history-archive files in the data folder.</p>
         <div id="globalHistoryContent">
             <p class="text-text-2 text-sm py-4 text-center">Loading history…</p>
         </div>
@@ -1017,7 +1045,7 @@
                     </section>
                     <section class="rounded-lg border border-border bg-panel p-6">
                         <h2 class="font-heading text-xl font-medium leading-tight flex items-center gap-2">Back up and restore
-                            <button type="button" class="info-tip" aria-label="About backup and restore" aria-expanded="false"><i class="fas fa-info"></i></button><span class="tip-text sr-only font-sans"><span class="block">A restore keeps the codes and keys of printers still in the list. On a new computer, enter them again. Print history is not in the file: copy history.json while the Bridge is stopped.</span></span>
+                            <button type="button" class="info-tip" aria-label="About backup and restore" aria-expanded="false"><i class="fas fa-info"></i></button><span class="tip-text sr-only font-sans"><span class="block">A restore keeps the codes and keys of printers still in the list. On a new computer, enter them again. Print history is not in the file: copy history.jsonl and the history-archive files while the Bridge is stopped.</span></span>
                         </h2>
                         <p class="mt-1.5 text-sm text-text-2">Passwords, access codes and keys are not in the file.</p>
                         <div class="mt-5 flex items-center gap-3">
@@ -1025,6 +1053,12 @@
                             <button type="button" onclick="pickBackupFile()" class="btn-outline">Restore from file…</button>
                             <input id="restoreFileInput" type="file" accept=".json,application/json" class="hidden" onchange="restoreFromFile(this.files[0])">
                         </div>
+                    </section>
+                    <section id="backupsCard" class="rounded-lg border border-border bg-panel p-6">
+                        <h2 class="font-heading text-xl font-medium leading-tight">Backups</h2>
+                        <p class="mt-1.5 text-sm text-text-2">The Bridge saves a copy of your settings every day. Restoring one first saves your current settings.</p>
+                        <ul id="backupsList" class="mt-5 space-y-2"></ul>
+                        <p id="backupsEmpty" class="hidden mt-3 text-sm text-text-2">No backups yet.</p>
                     </section>
                     <section id="logFolderCard" class="rounded-lg border border-border bg-panel p-6">
                         <h2 class="font-heading text-xl font-medium leading-tight">Log files</h2>
@@ -1420,6 +1454,24 @@ window.addEventListener('pageshow', () => { pageLeaving = false; });   // back f
     };
 })();
 
+// True while the settings-not-saved banner is on screen (see loadConfig).
+let settingsNotSavedShown = false;
+function showSettingsNotSaved(on) {
+    settingsNotSavedShown = !!on;
+    const el = document.getElementById('settingsNotSaved');
+    if (el) el.classList.toggle('hidden', !on);
+}
+let settingsNotSavedTimer = null;
+function refreshSettingsNotSaved() {
+    clearTimeout(settingsNotSavedTimer);
+    settingsNotSavedTimer = setTimeout(async () => {
+        try {
+            const cfg = await apiFetch('/api/config');
+            showSettingsNotSaved(!!(cfg && cfg.settings_not_saved));
+        } catch (_) { /* the header status dot already says the Bridge is unreachable */ }
+    }, 300);
+}
+
 async function apiFetch(url, options = {}) {
     let res;
     // Every write carries a JSON Content-Type and a body, even an empty one: the
@@ -1440,8 +1492,12 @@ async function apiFetch(url, options = {}) {
         } catch (_) {}
         const err = new Error(errText || 'HTTP ' + res.status);
         err.status = res.status;
+        // A write the disk refused flips the settings_not_saved flag; look again.
+        if (res.status === 500 && (options.method || 'GET').toUpperCase() !== 'GET') refreshSettingsNotSaved();
         throw err;
     }
+    // A write that worked after a read-only disk was fixed clears the banner.
+    if (settingsNotSavedShown && (options.method || 'GET').toUpperCase() !== 'GET') refreshSettingsNotSaved();
     if (res.status === 204) return null;
     const text = await res.text();
     if (!text) return null;
@@ -1646,6 +1702,7 @@ function renderView(view) {
         loadNetwork();
         loadLogFolder();
         loadVirtualPrinter();
+        loadBackups();
     }
 }
 
@@ -1951,6 +2008,7 @@ async function loadConfig() {
         // (or one that has used FoxTrack before), unless a section was clicked
         // or named in the address; otherwise the first section of the nav.
         configuredPrinters = (cfg && cfg.printers) ? cfg.printers : [];
+        showConfigRecovered(cfg && cfg.config_recovered, cfg && cfg.config_reset);
         if (!configEverLoaded && !settingsTabChosen) {
             let usesFoxTrack = false;
             try { usesFoxTrack = localStorage.getItem('foxtrack.bridge.usesFoxTrack') === 'yes'; } catch (_) {}
@@ -1965,6 +2023,7 @@ async function loadConfig() {
         // true left the toggle stuck on after auto-update was switched off
         // elsewhere. auto_update is omitted from the response when false.
         applyAutoUpdateState(!!(cfg && cfg.auto_update));
+        showSettingsNotSaved(!!(cfg && cfg.settings_not_saved));
         configEverLoaded = true;
         configLoadFailed = false;
         setBridgeStatus(true);
@@ -5182,6 +5241,113 @@ async function restartForUpdate() {
         await new Promise(r => setTimeout(r, 500));
     }
     setUpdateProgress('This is taking longer than expected. Refresh the page.');
+}
+
+// ── Backups list and damaged-settings banner ──────────────────────────────────
+
+let configRecoveredKey = '';
+function showConfigRecovered(info, reset) {
+    const wrap = document.getElementById('configRecovered');
+    if (!wrap) return;
+    const shown = info || reset;
+    configRecoveredKey = info ? (info.from || '') + '|' + (info.date || '')
+        : reset ? 'reset|' + (reset.corrupt_backup || '') + '|' + (reset.date || '') : '';
+    let seen = '';
+    try { seen = localStorage.getItem('foxtrack.bridge.recoveredSeen') || ''; } catch (_) {}
+    if (!shown || seen === configRecoveredKey) { wrap.classList.add('hidden'); return; }
+    let msg;
+    if (info) {
+        const d = info.date ? new Date(info.date) : null;
+        const when = d && !isNaN(d) ? d.toLocaleDateString() : (info.from || '');
+        msg = info.legacy
+            ? fill('No backup had your printers, so the Bridge loaded the older settings file next to the program, from {0}. Check your printers and settings.', when)
+            : fill('Restored the copy from {0}.', when);
+    } else {
+        msg = fill('No backup with printers was found, so the Bridge started with no printers. The damaged file was kept as {0} in the data folder.', reset.corrupt_backup || 'config.json.corrupt');
+    }
+    document.getElementById('configRecoveredMsg').textContent = msg;
+    wrap.classList.remove('hidden');
+}
+function dismissConfigRecovered() {
+    try { localStorage.setItem('foxtrack.bridge.recoveredSeen', configRecoveredKey); } catch (_) {}
+    document.getElementById('configRecovered').classList.add('hidden');
+}
+
+async function showBackups() {
+    settingsTabChosen = true;
+    settingsTab = 'general';
+    await showView('settings');
+    showSettingsTab('general');
+    await loadBackups();
+    const card = document.getElementById('backupsCard');
+    if (card) card.scrollIntoView({ block: 'start' });
+}
+
+function backupLabel(b) {
+    const m = /^config-(\d{4}-\d{2}-\d{2})\.json$/.exec(b.name);
+    const d = new Date(b.mod_time);
+    if (m) {
+        const day = new Date(m[1] + 'T00:00:00');
+        return isNaN(day) ? m[1] : day.toLocaleDateString();
+    }
+    return i18n('Saved before a restore') + (isNaN(d) ? '' : ' · ' + d.toLocaleString());
+}
+
+async function loadBackups() {
+    const list = document.getElementById('backupsList');
+    if (!list) return;
+    let data;
+    try { data = await apiFetch('/api/backups'); }
+    catch (_) { return; } // the list keeps what it had; the status dot already says if the Bridge is down
+    const backups = (data && data.backups) || [];
+    list.textContent = '';
+    document.getElementById('backupsEmpty').classList.toggle('hidden', backups.length > 0);
+    backups.forEach(b => {
+        const li = document.createElement('li');
+        li.className = 'flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2';
+        const text = document.createElement('div');
+        text.className = 'min-w-0';
+        const title = document.createElement('p');
+        title.className = 'text-sm font-medium leading-tight';
+        title.textContent = backupLabel(b);
+        const sub = document.createElement('p');
+        sub.className = 'text-xs text-text-2 mt-0.5';
+        sub.textContent = !b.valid ? i18n('Damaged')
+            : b.printers === 1 ? i18n('1 printer') : fill('{0} printers', b.printers);
+        text.append(title, sub);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-outline btn-xs shrink-0';
+        btn.textContent = 'Restore';
+        btn.disabled = !b.valid || b.printers === 0;
+        btn.addEventListener('click', () => restoreBackup(b, btn));
+        li.append(text, btn);
+        list.appendChild(li);
+    });
+}
+
+async function restoreBackup(b, btn) {
+    if (!configEverLoaded) { toast('Reload the page first.', 'error'); return; }
+    const savedCount = configuredPrinters.length;
+    let body = fill('Replace your printers and settings with the copy from {0}? It has {1} printers. Your current settings are saved first.', backupLabel(b), b.printers);
+    if (savedCount > b.printers) body += ' ' + fill('You have {0} printers saved now; the ones not in the backup are removed.', savedCount);
+    const ok = await confirmDialog({ title: 'Restore this backup?', body: body, confirmLabel: 'Restore' });
+    if (!ok) return;
+    if (btn) btn.disabled = true;
+    try {
+        const out = await apiFetch('/api/backups/restore', { method: 'POST', body: JSON.stringify({ name: b.name }) });
+        await loadConfig();
+        const missing = configuredPrinters.filter(p => printerMissingSecret(p));
+        const n = out && out.printers != null ? out.printers : b.printers;
+        if (missing.length) toast(fill('Restored {0} printers. Enter the code or key again for: {1}.', n, missing.map(p => p.name).join(', ')), 'info');
+        else toast(n === 1 ? 'Restored 1 printer' : fill('Restored {0} printers', n));
+        document.getElementById('configRecovered').classList.add('hidden');
+        await pollStatus();
+    } catch (e) {
+        toast(e.message || 'The restore did not work.', 'error');
+    } finally {
+        await loadBackups();
+    }
 }
 
 // ── Back up and restore ───────────────────────────────────────────────────────

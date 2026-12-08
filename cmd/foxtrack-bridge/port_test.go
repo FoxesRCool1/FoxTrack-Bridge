@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,7 +39,7 @@ func TestStartServerPortInUseStartsNothing(t *testing.T) {
 	if err == nil {
 		t.Fatal("StartServer on a taken port returned no error")
 	}
-	want := fmt.Sprintf("Port %d is in use. Close the other program, or start the Bridge with --port or FOXTRACK_BRIDGE_PORT.", port)
+	want := fmt.Sprintf("Port %d is already in use. Close the other program and start FoxTrack Bridge again. To use a different port, see the README.", port)
 	if err.Error() != want {
 		t.Errorf("error = %q, want %q", err, want)
 	}
@@ -83,29 +84,47 @@ func TestDefaultPortFromEnv(t *testing.T) {
 
 func TestResolvePort(t *testing.T) {
 	t.Run("default", func(t *testing.T) {
-		got, err := resolvePort(nil, 8080)
+		got, _, err := resolvePort(nil, 8080)
 		if err != nil || got != 8080 {
 			t.Fatalf("got (%d, %v), want (8080, nil)", got, err)
 		}
 	})
 
 	t.Run("flag overrides default", func(t *testing.T) {
-		got, err := resolvePort([]string{"--port", "9090"}, 8080)
+		got, _, err := resolvePort([]string{"--port", "9090"}, 8080)
 		if err != nil || got != 9090 {
 			t.Fatalf("got (%d, %v), want (9090, nil)", got, err)
 		}
 	})
 
 	t.Run("unknown flag errors", func(t *testing.T) {
-		if _, err := resolvePort([]string{"--prot", "9090"}, 8080); err == nil {
+		if _, _, err := resolvePort([]string{"--prot", "9090"}, 8080); err == nil {
 			t.Fatal("expected error for unknown flag")
 		}
 	})
 
 	t.Run("help returns ErrHelp", func(t *testing.T) {
-		_, err := resolvePort([]string{"-h"}, 8080)
+		_, _, err := resolvePort([]string{"-h"}, 8080)
 		if !errors.Is(err, flag.ErrHelp) {
 			t.Fatalf("got %v, want flag.ErrHelp", err)
 		}
 	})
+}
+
+func TestLoginArgs(t *testing.T) {
+	t.Setenv(config.DataDirEnv, "")
+	config.SetDataDir("")
+	if dir, args := loginArgs(defaultPort); dir != "" || len(args) != 0 {
+		t.Fatalf("default folder and port: got %q %v, want no flags", dir, args)
+	}
+	if _, args := loginArgs(8081); strings.Join(args, " ") != "--port 8081" {
+		t.Fatalf("port only: %v", args)
+	}
+	d := t.TempDir()
+	config.SetDataDir(d)
+	defer config.SetDataDir("")
+	dir, args := loginArgs(8081)
+	if dir != d || strings.Join(args, " ") != "--data-dir "+d+" --port 8081" {
+		t.Fatalf("data dir and port: got %q %v", dir, args)
+	}
 }

@@ -59,7 +59,7 @@ func TestStageDarwinUpdate_CopiesBeforeRemoving(t *testing.T) {
 	// bundle; see zipAppBundle below.
 	payload := zipAppBundle(t, dir)
 
-	path, err := stageDarwinUpdate(dir, payload, exe)
+	path, err := stageDarwinUpdate(dir, payload, exe, []string{"--data-dir", "/Users/me/Bridge Two", "--port", "8081"})
 	if err != nil {
 		t.Fatalf("stage: %v", err)
 	}
@@ -69,12 +69,15 @@ func TestStageDarwinUpdate_CopiesBeforeRemoving(t *testing.T) {
 	if !strings.Contains(script, `mv "`+app+`.incoming" "`+app+`"`) {
 		t.Errorf("darwin script does not swap the staged bundle into place:\n%s", script)
 	}
+	if !strings.Contains(script, `open "`+app+`" --args '--data-dir' '/Users/me/Bridge Two' '--port' '8081'`) {
+		t.Errorf("darwin script does not relaunch with the original arguments:\n%s", script)
+	}
 }
 
 func TestStageWindowsUpdate_StagesAndChecksErrors(t *testing.T) {
 	dir := t.TempDir()
 	exe := `C:\Program Files\FoxTrack\foxtrack-bridge.exe`
-	path, err := stageWindowsUpdate(dir, filepath.Join(dir, "payload.exe"), exe)
+	path, err := stageWindowsUpdate(dir, filepath.Join(dir, "payload.exe"), exe, []string{"--data-dir", `D:\Bridge 100%\`, "--port", "8081"})
 	if err != nil {
 		t.Fatalf("stage: %v", err)
 	}
@@ -86,6 +89,12 @@ func TestStageWindowsUpdate_StagesAndChecksErrors(t *testing.T) {
 		t.Error("windows script does not stop on a failed replace")
 	}
 	mustOrder(t, "windows", script, "copy /Y", "move /Y", "start ")
+	// The trailing backslash is doubled before the closing quote, and % is
+	// doubled so cmd.exe does not expand it.
+	want := `start "" "` + exe + `" "--data-dir" "D:\Bridge 100%%\\" "--port" "8081"`
+	if !strings.Contains(script, want) {
+		t.Errorf("windows script does not relaunch with the original arguments; want %s in:\n%s", want, script)
+	}
 }
 
 func readFileString(t *testing.T, path string) string {

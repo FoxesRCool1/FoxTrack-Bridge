@@ -19,9 +19,30 @@ import (
 
 const trayTooltip = "FoxTrack Bridge: 3D Printer Integration"
 
+// listenPort is the port this Bridge serves on, read once in main.
+var listenPort int
+
 func main() {
-	handleResetPasswordFlag()
-	handleUninstallFlag()
+	// Flags first: --data-dir must apply before --reset-password, --uninstall,
+	// the lock and the log file touch the data folder.
+	listenPort = mustResolvePort()
+	// Start at Login: an entry of its own per data folder, with the flags.
+	startup.SetInstance(loginArgs(listenPort))
+	// Before any tray icon or log file: a second Bridge on the same data
+	// folder opens the first one's dashboard (not at a login start) and
+	// exits quietly.
+	background := parseLaunchFlags(os.Args[1:]).background
+	acquireInstanceOrExit(listenPort,
+		func(port int) {
+			if !background {
+				openBrowser(fmt.Sprintf("http://localhost:%d", port))
+			}
+		},
+		func(msg string) {
+			fmt.Fprintln(os.Stderr, msg)
+			showMessage("FoxTrack Bridge", msg)
+		})
+	// After --data-dir is applied, so the log lands in the chosen folder.
 	setupLogging()
 	log.Println(startLine())
 	systray.Run(onReady, onExit)
@@ -61,7 +82,13 @@ func onReady() {
 	mStartup.SetTitle(startupMenuLabel())
 	systray.SetTooltip(trayTooltipText())
 
-	port := mustResolvePort()
+	port := listenPort
+	onStartupError = func(reason string) {
+		systray.SetTitle("FoxTrack Bridge: not running")
+		// A notice, so the tooltip refresh below keeps showing it.
+		setNotice(noticeStartupError, reason)
+		systray.SetTooltip(trayTooltipText())
+	}
 	dashboardURL := fmt.Sprintf("http://localhost:%d", port)
 
 	// Start HTTP server + MQTT connections in background. StartServer opens

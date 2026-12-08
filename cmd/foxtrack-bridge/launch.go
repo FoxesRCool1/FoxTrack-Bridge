@@ -135,7 +135,7 @@ func handleUninstallFlag() {
 	if p, err := defaultPortFromEnv(); err == nil {
 		port = p
 	}
-	if p, err := resolvePort(os.Args[1:], port); err == nil {
+	if p, _, err := resolvePort(os.Args[1:], port); err == nil {
 		port = p
 	}
 	os.Exit(runUninstall(fl, config.ConfigDir(), port, bridgeRunningAt, os.Stdin, stdinIsTerminal(), os.Stdout, time.Now()))

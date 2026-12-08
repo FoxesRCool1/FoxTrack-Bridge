@@ -1,18 +1,15 @@
 package history
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
-	"foxtrack-bridge/config"
+	"foxtrack-bridge/internal/safego"
+	"foxtrack-bridge/version"
 )
 
 // TempSample holds a single temperature reading taken during a print.
@@ -39,6 +36,12 @@ type Record struct {
 	Filaments    []FilamentUse `json:"filaments,omitempty"`   // Bambu AMS and external spool
 	EnergyWh     *float64      `json:"energy_wh,omitempty"`   // from the printer's smart plug
 	Note         string        `json:"note,omitempty"`        // free-form user note
+	// WrittenBy is the Bridge version that wrote the line to history.jsonl.
+	// Records from before v2.7 have none.
+	WrittenBy string `json:"written_by,omitempty"`
+	// SampleCount is set only on records returned by Page, which leaves out
+	// TempSamples; it is never stored.
+	SampleCount int `json:"sample_count,omitempty"`
 }
 
 // FilamentUse is one spool's share of a print. Grams is estimated from the
@@ -66,7 +69,8 @@ var (
 )
 
 // OnAppend registers fn to run, on its own goroutine, after each record is
-// written. Notifications, Spoolman and maintenance hang off this.
+// recorded. Notifications, Spoolman and maintenance hang off this. A panic in
+// fn is logged and does not stop the Bridge.
 func OnAppend(fn func(Record)) {
 	listenersMu.Lock()
 	listeners = append(listeners, fn)
@@ -78,17 +82,16 @@ func notifyAppend(r Record) {
 	fns := slices.Clone(listeners)
 	listenersMu.Unlock()
 	for _, fn := range fns {
-		go fn(r)
+		safego.Go("history listener", func() { fn(r) })
 	}
 }
 
-var mu sync.Mutex
-
-// The history file is rewritten whole on every append, so it is kept small:
-// the newest MaxRecords prints, and per print the newest MaxTempSamples
-// temperature samples (one a minute, so 24 hours). A new record then keeps at
-// most MaxStoredTempSamples of those, spread evenly over the print; records
-// already in the file are written back as they are.
+// The live store is history.jsonl: one record per line, appended and synced
+// per finished print. It keeps the newest MaxRecords prints; when it grows
+// past MaxRecords+compactSlack the oldest are moved to
+// history-archive-<year>.jsonl and the live file is rewritten. A record keeps
+// at most MaxTempSamples samples, thinned to MaxStoredTempSamples when it is
+// written to the new file.
 const (
 	MaxRecords           = 5000
 	MaxTempSamples       = 1440
@@ -109,93 +112,61 @@ func thinSamples(s []TempSample, limit int) []TempSample {
 	return out
 }
 
-// ErrNotFound is returned by SetNote when no record matches the printer and
-// start time.
+// ErrNotFound is returned by SetNote and Samples when no record matches.
 var ErrNotFound = errors.New("no history record found")
 
-// ErrCorrupt wraps a history file that was read but could not be parsed. Only
-// then may Append move the file aside; any other read error (permissions, a
-// failing disk) must not cost the user a good file.
+// ErrCorrupt wraps a history file that was read but could not be parsed.
 var ErrCorrupt = errors.New("history file is corrupt")
 
-func historyPath() string {
-	return filepath.Join(config.ConfigDir(), "history.json")
-}
-
-// Load reads all history records from disk. Returns an empty slice if the file does not exist.
-func Load() ([]Record, error) {
-	data, err := os.ReadFile(historyPath())
-	if os.IsNotExist(err) {
-		return []Record{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var records []Record
-	if err := json.Unmarshal(data, &records); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrCorrupt, err)
-	}
-	return records, nil
-}
-
-// save writes compact JSON: with 5000 records the indented form ran to about
-// 80 MB, rewritten on every append. Load reads either form, and so does every
-// older Bridge.
-func save(records []Record) error {
-	p := historyPath()
-	if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
-		return err
-	}
-	data, err := json.Marshal(records)
-	if err != nil {
-		return err
-	}
-	return config.WriteFileAtomic(p, data, 0600)
-}
-
-// backupCorrupt moves a history file that failed to load aside as
-// history.json.corrupt-<timestamp> and returns the backup location.
-func backupCorrupt() (string, error) {
-	p := historyPath()
-	backup := p + ".corrupt-" + time.Now().Format("20060102-150405")
-	if err := os.Rename(p, backup); err != nil {
-		return "", err
-	}
-	return backup, nil
-}
-
-// Append adds a record to the history file in a thread-safe manner.
-// Load returns no error for a missing file. A file that does not parse is
-// backed up and a new one started; a file that could not be read at all
-// (permissions, I/O) may be fine, so it is left alone and nothing is written.
-func Append(r Record) error {
-	mu.Lock()
-	defer mu.Unlock()
-	records, err := Load()
-	if err != nil && !errors.Is(err, ErrCorrupt) {
-		return fmt.Errorf("history could not be read, so this print was not recorded: %w", err)
-	}
-	if err != nil {
-		backup, backupErr := backupCorrupt()
-		if backupErr != nil {
-			return fmt.Errorf("history failed to load (%v) and could not be backed up: %w", err, backupErr)
-		}
-		log.Printf("[history] history failed to load (%v); backed up to %s, starting a new file", err, backup)
-		records = []Record{}
-	}
+// prepare readies a new record for the file: the newest MaxTempSamples
+// samples, thinned, stamped with this version.
+func prepare(r *Record) {
 	if n := len(r.TempSamples); n > MaxTempSamples {
 		r.TempSamples = slices.Clone(r.TempSamples[n-MaxTempSamples:]) // the oldest go
 	}
-	r.TempSamples = thinSamples(r.TempSamples, MaxStoredTempSamples) // only the new record
-	records = append(records, r)
-	if n := len(records); n > MaxRecords {
-		records = slices.Clone(records[n-MaxRecords:]) // the oldest go
+	r.TempSamples = thinSamples(r.TempSamples, MaxStoredTempSamples)
+	r.WrittenBy = version.AppVersion
+	r.SampleCount = 0
+}
+
+// Append records a finished print. The record is written to history.jsonl and
+// synced. When that fails it is kept in pending-history.json and in memory and
+// retried in the background until it is saved, so a print is never lost; the
+// error then says so. Listeners run once per new record, even when the save
+// fails, and never again on a later retry. A record already in the history
+// (same printer, start and end) is not added twice.
+func Append(r Record) error {
+	prepare(&r)
+	mu.Lock()
+	s, ierr := ensure()
+	if ierr == nil {
+		if _, dup := s.keys[r.key()]; dup {
+			mu.Unlock()
+			return nil
+		}
 	}
-	if err := save(records); err != nil {
-		return err
+	if s.hasPending(r.key()) {
+		mu.Unlock()
+		return nil
 	}
+	err := ierr
+	if err == nil {
+		err = s.write([]Record{r})
+	}
+	if err == nil {
+		s.maybeCompact()
+		if len(s.pending) > 0 {
+			s.flushPending()
+		}
+		mu.Unlock()
+		notifyAppend(r)
+		return nil
+	}
+	s.addPending(r)
+	mu.Unlock()
+	log.Printf("[history] could not save a print (%v); kept in %s and will retry", err, pendingName)
 	notifyAppend(r)
-	return nil
+	return fmt.Errorf("history write failed, the print is kept and will be retried: %w", err)
 }
 
 // maxNoteRunes caps the length of a stored note.
@@ -205,42 +176,91 @@ const maxNoteRunes = 500
 // at startTime (Unix seconds). The note is trimmed and cut to maxNoteRunes
 // runes. It returns the stored note, or ErrNotFound when no record matches.
 func SetNote(printerName string, startTime int64, note string) (string, error) {
-	mu.Lock()
-	defer mu.Unlock()
-	records, err := Load()
-	if err != nil {
-		return "", err
-	}
 	note = strings.TrimSpace(note)
 	if runes := []rune(note); len(runes) > maxNoteRunes {
 		note = string(runes[:maxNoteRunes])
 	}
-	for i := range records {
-		if records[i].PrinterName == printerName && records[i].StartTime == startTime {
-			records[i].Note = note
-			if err := save(records); err != nil {
-				return "", err
-			}
-			return note, nil
-		}
+	mu.Lock()
+	defer mu.Unlock()
+	s, err := ensure()
+	if err != nil {
+		return "", err
 	}
-	return "", ErrNotFound
+	if err := s.setNote(printerName, startTime, note); err != nil {
+		return "", err
+	}
+	return note, nil
 }
 
-// ForPrinter returns all records for the named printer.
+// Load returns the live records, oldest first, with their temperature
+// samples. It returns an empty slice when there is no history yet.
+func Load() ([]Record, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	s, err := ensure()
+	if err != nil {
+		return nil, err
+	}
+	return s.loadAll()
+}
+
+// ForPrinter returns all live records for the named printer.
 func ForPrinter(name string) ([]Record, error) {
 	all, err := Load()
 	if err != nil {
 		return nil, err
 	}
-	var out []Record
+	out := []Record{}
 	for _, r := range all {
 		if r.PrinterName == name {
 			out = append(out, r)
 		}
 	}
-	if out == nil {
-		out = []Record{}
-	}
 	return out, nil
+}
+
+// Page returns one page of the live records, newest first, without
+// TempSamples (SampleCount says how many there are), and the total number of
+// records that match. printer "" matches every printer; limit <= 0 means no
+// limit.
+func Page(offset, limit int, printer string) ([]Record, int, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	s, err := ensure()
+	if err != nil {
+		return nil, 0, err
+	}
+	return s.page(offset, limit, printer)
+}
+
+// Samples returns the temperature samples of the record for printer that
+// started at start, or ErrNotFound.
+func Samples(printer string, start int64) ([]TempSample, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	s, err := ensure()
+	if err != nil {
+		return nil, err
+	}
+	return s.samples(printer, start)
+}
+
+// Init opens the history at startup: it migrates an old history.json,
+// imports prints an older Bridge added to it and starts retrying any print
+// still waiting in pending-history.json. Errors are logged; the history opens
+// again on first use.
+func Init() {
+	mu.Lock()
+	defer mu.Unlock()
+	if _, err := ensure(); err != nil {
+		log.Printf("[history] could not open the history: %v", err)
+	}
+}
+
+// PendingCount is the number of finished prints waiting to be saved.
+func PendingCount() int {
+	mu.Lock()
+	defer mu.Unlock()
+	s, _ := ensure()
+	return len(s.pending)
 }

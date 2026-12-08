@@ -85,7 +85,7 @@ func securitySnapshot() *config.Security {
 // isConfigTransferPath is the settings backup and restore (config_transfer.go).
 func isConfigTransferPath(p string) bool {
 	p = strings.TrimSuffix(p, "/")
-	return p == "/api/config/export" || p == "/api/config/import"
+	return p == "/api/config/export" || p == "/api/config/import" || p == "/api/backups/restore"
 }
 
 // loopbackClient reports whether the request came from this computer

@@ -138,43 +138,43 @@ func handleAISettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		configMutex.Lock()
-		if configStore.AI == nil {
-			configStore.AI = &config.AI{}
-		}
-		stored := configStore.AI
-		oldEndpoint := ai.Settings{Preset: stored.Preset, BaseURL: stored.BaseURL}
-		stored.Enabled = req.Enabled
-		stored.Preset = req.Preset
-		stored.BaseURL = strings.TrimSpace(req.BaseURL)
-		stored.Model = strings.TrimSpace(req.Model)
-		stored.AllowCamera = req.AllowCamera
-		// watch_failures and watch_every_min are optional: a POST that omits
-		// them keeps the stored values, the same way an omitted api_key keeps
-		// the stored key.
-		if req.WatchFailures != nil {
-			stored.WatchFailures = *req.WatchFailures
-		}
-		if req.WatchEveryMin != nil {
-			stored.WatchEveryMin = *req.WatchEveryMin
-		}
-		// A nil api_key means "keep what is stored"; an empty string means
-		// "clear it". The dashboard only ever sees api_key_set, so it sends nil
-		// unless the user actually typed a new key or cleared the box.
-		// A kept key only survives while it still goes to the same endpoint:
-		// a new provider or base URL without a new key drops the old one.
-		if req.APIKey != nil {
-			stored.APIKey = strings.TrimSpace(*req.APIKey)
-		} else if stored.APIKey != "" && !sameAIEndpoint(oldEndpoint, ai.Settings{Preset: stored.Preset, BaseURL: stored.BaseURL}) {
-			stored.APIKey = ""
-			log.Printf("[assistant] provider endpoint changed with no new key; the saved API key was cleared")
-		}
-		view := redactAI(stored)
-		cfg := configStore.Clone()
-		configMutex.Unlock()
-
-		if err := config.SaveConfig(cfg); err != nil {
-			writeSaveFailed(w, err)
+		var view *redactedAI
+		ch, _ := editConfig(func(next *config.Config) error {
+			if next.AI == nil {
+				next.AI = &config.AI{}
+			}
+			stored := next.AI
+			oldEndpoint := ai.Settings{Preset: stored.Preset, BaseURL: stored.BaseURL}
+			stored.Enabled = req.Enabled
+			stored.Preset = req.Preset
+			stored.BaseURL = strings.TrimSpace(req.BaseURL)
+			stored.Model = strings.TrimSpace(req.Model)
+			stored.AllowCamera = req.AllowCamera
+			// watch_failures and watch_every_min are optional: a POST that omits
+			// them keeps the stored values, the same way an omitted api_key keeps
+			// the stored key.
+			if req.WatchFailures != nil {
+				stored.WatchFailures = *req.WatchFailures
+			}
+			if req.WatchEveryMin != nil {
+				stored.WatchEveryMin = *req.WatchEveryMin
+			}
+			// A nil api_key means "keep what is stored"; an empty string means
+			// "clear it". The dashboard only ever sees api_key_set, so it sends nil
+			// unless the user actually typed a new key or cleared the box.
+			// A kept key only survives while it still goes to the same endpoint:
+			// a new provider or base URL without a new key drops the old one.
+			if req.APIKey != nil {
+				stored.APIKey = strings.TrimSpace(*req.APIKey)
+			} else if stored.APIKey != "" && !sameAIEndpoint(oldEndpoint, ai.Settings{Preset: stored.Preset, BaseURL: stored.BaseURL}) {
+				stored.APIKey = ""
+				log.Printf("[assistant] provider endpoint changed with no new key; the saved API key was cleared")
+			}
+			view = redactAI(stored)
+			return nil
+		})
+		if ch.SaveErr != nil {
+			writeSaveFailed(w, ch.SaveErr)
 			return
 		}
 		json.NewEncoder(w).Encode(view)

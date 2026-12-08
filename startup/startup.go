@@ -5,16 +5,48 @@
 package startup
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 )
 
 // BackgroundFlag is passed by every login entry: start hidden, no browser.
 const BackgroundFlag = "--background"
+
+var (
+	instanceMu   sync.Mutex
+	instanceKey  string   // "" for the default data folder
+	instanceArgs []string // written into the login entry after --background
+)
+
+// SetInstance names this Bridge's login entry and the extra arguments it
+// starts with. A Bridge on its own data folder (--data-dir) gets an entry of
+// its own, keyed by that folder, so two Bridges never overwrite each other's
+// entry; args (--data-dir, --port) are written into it so the Bridge comes
+// back on the same folder and port after a reboot. dataDir is "" for the
+// default folder. Call it before Enable, Refresh or IsStale.
+func SetInstance(dataDir string, args []string) {
+	instanceMu.Lock()
+	defer instanceMu.Unlock()
+	instanceKey = ""
+	if dataDir != "" {
+		sum := sha256.Sum256([]byte(dataDir))
+		instanceKey = "-" + hex.EncodeToString(sum[:4])
+	}
+	instanceArgs = append([]string(nil), args...)
+}
+
+func instance() (key string, args []string) {
+	instanceMu.Lock()
+	defer instanceMu.Unlock()
+	return instanceKey, append([]string(nil), instanceArgs...)
+}
 
 // ErrTranslocated is returned when macOS runs the app from a randomised,
 // read-only App Translocation path. A login entry pointing there would break
@@ -99,9 +131,10 @@ func storedExe() string {
 	}
 }
 
-// IsStale reports an enabled entry that does not run this executable, or that
-// lacks --background: the app was moved, updated into a new place, or the
-// entry was written by an older version.
+// IsStale reports an enabled entry that does not run this executable, that
+// lacks --background, or whose arguments differ from this Bridge's
+// (--data-dir, --port): the app was moved, updated into a new place, the
+// entry was written by an older version, or the folder or port changed.
 func IsStale() bool {
 	if !IsEnabled() {
 		return false
@@ -110,7 +143,24 @@ func IsStale() bool {
 	if err != nil {
 		return false
 	}
-	return !samePath(storedExe(), exe) || !storedHasBackground()
+	return !samePath(storedExe(), exe) || !storedHasBackground() || !storedMatchesArgs()
+}
+
+// storedMatchesArgs reports whether the stored entry is exactly what this
+// Bridge would write for the program it runs, arguments included.
+func storedMatchesArgs() bool {
+	exe := storedExe()
+	switch runtime.GOOS {
+	case "windows":
+		v, ok := storedValueWindows()
+		return ok && v == windowsCommand(exe)
+	case "darwin":
+		b, err := os.ReadFile(plistPath())
+		return err == nil && string(b) == plistContent(exe)
+	default:
+		b, err := os.ReadFile(desktopFilePath())
+		return err == nil && string(b) == desktopContent(exe)
+	}
 }
 
 func storedHasBackground() bool {
@@ -137,8 +187,34 @@ func Refresh() (bool, error) {
 	return true, nil
 }
 
-// RemoveAll removes every login entry this app can have written on this OS.
-func RemoveAll() error { return Disable() }
+// RemoveAll removes every login entry this app can have written on this OS:
+// the default one and those of Bridges on their own data folders.
+func RemoveAll() error {
+	if err := Disable(); err != nil {
+		return err
+	}
+	switch runtime.GOOS {
+	case "windows":
+		return removeAllWindows()
+	case "darwin":
+		return removeGlob(filepath.Join(launchAgentsDir(), "com.foxtrack.bridge*.plist"))
+	default:
+		return removeGlob(filepath.Join(autostartDir(), "foxtrack-bridge*.desktop"))
+	}
+}
+
+func removeGlob(pattern string) error {
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		return err
+	}
+	for _, m := range matches {
+		if err := os.Remove(m); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
 
 func samePath(a, b string) bool {
 	if a == "" || b == "" {
@@ -153,9 +229,40 @@ func samePath(a, b string) bool {
 
 // ── Command quoting ──────────────────────────────────────────────────────────
 
-// windowsCommand is the Run value: the quoted path, then --background.
+// windowsCommand is the Run value: the quoted path, then --background, then
+// this Bridge's own arguments (SetInstance), each quoted.
 func windowsCommand(exe string) string {
-	return `"` + exe + `" ` + BackgroundFlag
+	out := `"` + exe + `" ` + BackgroundFlag
+	_, args := instance()
+	for _, a := range args {
+		out += " " + windowsArg(a)
+	}
+	return out
+}
+
+// windowsArg quotes one argument for a Windows command line, the way
+// CommandLineToArgvW reads it back: double quotes, a quote escaped with a
+// backslash, and backslashes doubled only where they precede a quote.
+func windowsArg(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	slashes := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch c {
+		case '\\':
+			slashes++
+		case '"':
+			b.WriteString(strings.Repeat(`\`, slashes+1))
+			slashes = 0
+		default:
+			slashes = 0
+		}
+		b.WriteByte(c)
+	}
+	b.WriteString(strings.Repeat(`\`, slashes))
+	b.WriteByte('"')
+	return b.String()
 }
 
 // parseWindowsCommand splits a Run value into the executable and whether it
@@ -198,7 +305,8 @@ func autostartDir() string {
 }
 
 func desktopFilePath() string {
-	return filepath.Join(autostartDir(), "foxtrack-bridge.desktop")
+	key, _ := instance()
+	return filepath.Join(autostartDir(), "foxtrack-bridge"+key+".desktop")
 }
 
 // desktopExecQuote quotes one argument for a .desktop Exec= line, per the
@@ -226,8 +334,13 @@ func desktopExecQuote(s string) string {
 }
 
 func desktopContent(exe string) string {
-	return fmt.Sprintf("[Desktop Entry]\nType=Application\nName=FoxTrack Bridge\nExec=%s %s\nHidden=false\nNoDisplay=false\nX-GNOME-Autostart-enabled=true\n",
-		desktopExecQuote(exe), BackgroundFlag)
+	extra := ""
+	_, args := instance()
+	for _, a := range args {
+		extra += " " + desktopExecQuote(a)
+	}
+	return fmt.Sprintf("[Desktop Entry]\nType=Application\nName=FoxTrack Bridge\nExec=%s %s%s\nHidden=false\nNoDisplay=false\nX-GNOME-Autostart-enabled=true\n",
+		desktopExecQuote(exe), BackgroundFlag, extra)
 }
 
 // parseDesktopExec reads the program and --background out of the Exec= line
@@ -325,9 +438,19 @@ func storedBackgroundLinux() bool {
 
 // ── macOS (LaunchAgent) ──────────────────────────────────────────────────────
 
-func plistPath() string {
+func launchAgentsDir() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Library", "LaunchAgents", "com.foxtrack.bridge.plist")
+	return filepath.Join(home, "Library", "LaunchAgents")
+}
+
+// plistLabel is the LaunchAgent label: one per data folder (SetInstance).
+func plistLabel() string {
+	key, _ := instance()
+	return "com.foxtrack.bridge" + key
+}
+
+func plistPath() string {
+	return filepath.Join(launchAgentsDir(), plistLabel()+".plist")
 }
 
 func xmlEscape(s string) string {
@@ -335,14 +458,19 @@ func xmlEscape(s string) string {
 }
 
 func plistContent(exe string) string {
+	extra := ""
+	_, args := instance()
+	for _, a := range args {
+		extra += "<string>" + xmlEscape(a) + "</string>"
+	}
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>com.foxtrack.bridge</string>
-  <key>ProgramArguments</key><array><string>%s</string><string>%s</string></array>
+  <key>Label</key><string>%s</string>
+  <key>ProgramArguments</key><array><string>%s</string><string>%s</string>%s</array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><false/>
-</dict></plist>`, xmlEscape(exe), BackgroundFlag)
+</dict></plist>`, xmlEscape(plistLabel()), xmlEscape(exe), BackgroundFlag, extra)
 }
 
 // parsePlistArgs returns the ProgramArguments strings of a plist this package

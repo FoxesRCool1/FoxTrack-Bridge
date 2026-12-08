@@ -24,11 +24,11 @@ func TestParseLaunchFlags(t *testing.T) {
 }
 
 func TestResolvePortAcceptsLaunchFlags(t *testing.T) {
-	p, err := resolvePort([]string{"--background", "--port", "9123"}, 8080)
+	p, _, err := resolvePort([]string{"--background", "--port", "9123"}, 8080)
 	if err != nil || p != 9123 {
 		t.Fatalf("%d %v", p, err)
 	}
-	if _, err := resolvePort([]string{"--uninstall", "--purge"}, 8080); err != nil {
+	if _, _, err := resolvePort([]string{"--uninstall", "--purge"}, 8080); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -89,8 +89,18 @@ func TestLoadConfig_LegacyLocationIsMigrated(t *testing.T) {
 	if !strings.Contains(string(migrated), `"Monsieur"`) || !strings.Contains(string(migrated), `"p1"`) {
 		t.Fatalf("migrated config lost the printer: %s", migrated)
 	}
-	if _, err := os.Stat(legacy); err != nil {
-		t.Fatalf("the old config must stay where it was: %v", err)
+	// The old file is renamed aside, never deleted, so nothing reads it again.
+	if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the old config should be renamed to config.json.migrated (stat: %v)", err)
+	}
+	kept, err := os.ReadFile(legacy + ".migrated")
+	if err != nil || !strings.Contains(string(kept), `"Monsieur"`) {
+		t.Fatalf("config.json.migrated missing or wrong: %v %s", err, kept)
+	}
+	// A second start finds the new config and never reads the .migrated file.
+	again, err := LoadConfig()
+	if err != nil || len(again.Printers) != 1 {
+		t.Fatalf("second load = %+v, %v", again, err)
 	}
 }
 

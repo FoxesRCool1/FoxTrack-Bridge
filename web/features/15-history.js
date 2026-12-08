@@ -9,9 +9,25 @@ function resultLabel(result) {
     return known[result] || (result ? result.charAt(0).toUpperCase() + result.slice(1) : '-');
 }
 
-function toggleTempChart(uid) {
+// The history page carries no temperature samples; the chart fetches them the
+// first time its row is opened.
+async function toggleTempChart(uid) {
     const row = document.getElementById('hc-' + uid);
-    if (row) row.classList.toggle('hidden');
+    if (!row) return;
+    row.classList.toggle('hidden');
+    if (row.classList.contains('hidden') || row.dataset.loaded) return;
+    const rec = historyRecordByUid(uid);
+    const cell = row.querySelector('td');
+    if (!rec || !cell) return;
+    cell.innerHTML = '<p class="text-xs text-text-2">Loading…</p>';
+    try {
+        const res = await apiFetch('/api/history/samples?printer=' + encodeURIComponent(rec.printer_name) + '&start=' + encodeURIComponent(rec.start_time));
+        const samples = (res && res.samples) || [];
+        cell.innerHTML = samples.length > 1 ? buildTempChartSVG(samples, rec.duration || 0) : '<p class="text-xs text-text-2">No data</p>';
+        row.dataset.loaded = '1';
+    } catch (e) {
+        cell.innerHTML = '<p class="text-xs text-danger">Could not load the chart.</p>';
+    }
 }
 
 // ── Per-print note ─────────────────────────────────────────────────────────────
@@ -159,8 +175,19 @@ function buildTempChartSVG(samples, totalSec) {
         + '</svg>';
 }
 
-function exportHistoryCsv() {
+async function exportHistoryCsv() {
     if (!_historyRecords.length) return;
+    // The page may hold only the newest prints; the file gets all of them.
+    try {
+        while (_historyRecords.length < _historyTotal) {
+            const more = await fetchHistoryPage(_historyRecords.length, 1000);
+            if (!more.length) break;
+            _historyRecords = _historyRecords.concat(more);
+        }
+    } catch (e) {
+        toast(withReason('Could not load all of the history:', friendlyError(e.message)), 'error');
+        return;
+    }
     const cur = _historyCurrency ? ' (' + _historyCurrency + ')' : '';
     const header = 'Printer,File,Result,Duration (s),Start,End,Filament (g),Energy (kWh),Filament cost' + cur + ',Energy cost' + cur + ',Total cost' + cur + ',Note\n';
     const num = (v, d) => v ? Number(v).toFixed(d) : '';
@@ -223,17 +250,67 @@ async function refreshGlobalHistory() {
             + '</div><p class="sr-only" role="status">Loading the history…</p>';
     }
     try {
-        const data = await apiFetch('/api/history');
-        const records = (data && data.records) ? data.records : [];
-        const costs = (data && data.costs) || [];
-        _historyCurrency = (data && data.currency) || '';
-        records.forEach((r, i) => { if (costs[i]) r._cost = costs[i]; r._uid = i; });
-        _historyRecords = records;
+        _historyRecords = await fetchHistoryPage(0);
         content.dataset.loaded = '1';
+        renderGlobalHistory();
+    } catch (_) { content.innerHTML = '<p class="text-danger text-sm py-4 text-center">Could not load history. Is the Bridge still running?</p>'; }
+}
+
+// One page of history, newest first, without temperature samples. Each record
+// gets its cost (_cost) and its place in the list (_uid).
+const HISTORY_PAGE_SIZE = 500;
+let _historyTotal = 0;
+let _historyPending = 0;
+async function fetchHistoryPage(offset, limit = HISTORY_PAGE_SIZE) {
+    const data = await apiFetch('/api/history?offset=' + offset + '&limit=' + limit);
+    const records = (data && data.records) ? data.records : [];
+    const costs = (data && data.costs) || [];
+    _historyCurrency = (data && data.currency) || '';
+    _historyTotal = (data && data.total) || 0;
+    _historyPending = (data && data.pending) || 0;
+    records.forEach((r, i) => { if (costs[i]) r._cost = costs[i]; r._uid = offset + i; });
+    return records;
+}
+
+async function loadMoreHistory(btn) {
+    if (btn) btn.disabled = true;
+    try {
+        const more = await fetchHistoryPage(_historyRecords.length);
+        _historyRecords = _historyRecords.concat(more);
+        renderGlobalHistory();
+    } catch (e) {
+        if (btn) btn.disabled = false;
+        toast(withReason('Could not load more history:', friendlyError(e.message)), 'error');
+    }
+}
+
+// Merge old history files (history.json.corrupt-* and the daily backups) back in.
+async function recoverOldHistory(btn) {
+    if (btn) btn.disabled = true;
+    try {
+        const res = await apiFetch('/api/history/recover', { method: 'POST' });
+        const n = (res && res.added) || 0, files = ((res && res.sources) || []).length;
+        if (n > 0) toast('Added ' + n + ' print' + (n !== 1 ? 's' : '') + ' from ' + files + ' old file' + (files !== 1 ? 's' : '') + '.', 'success');
+        else toast(files ? 'Nothing new to add. Checked ' + files + ' old file' + (files !== 1 ? 's' : '') + '.' : 'No old history files found.', 'info');
+        if (n > 0) await refreshGlobalHistory();
+    } catch (e) {
+        toast(withReason('Could not recover old history:', friendlyError(e.message)), 'error');
+    } finally { if (btn) btn.disabled = false; }
+}
+
+function renderGlobalHistory() {
+    const content = document.getElementById('globalHistoryContent');
+    if (!content) return;
+    const records = _historyRecords;
+    const pendingBanner = _historyPending > 0
+        ? '<div class="mb-3 rounded-lg border border-border bg-panel px-4 py-3 text-sm text-warning" role="status"><i class="fas fa-triangle-exclamation mr-2"></i>'
+          + _historyPending + (_historyPending === 1 ? ' finished print is' : ' finished prints are') + ' waiting to be saved to history.</div>'
+        : '';
+    {
         const csvBtn = document.getElementById('exportCsvBtn');
         if (records.length === 0) {
             if (csvBtn) csvBtn.style.display = 'none';
-            content.innerHTML = '<p class="text-text-2 text-sm py-8 text-center">No print history yet.</p>';
+            content.innerHTML = pendingBanner + '<p class="text-text-2 text-sm py-8 text-center">No print history yet.</p>';
             return;
         }
         if (csvBtn) csvBtn.style.display = '';
@@ -286,7 +363,7 @@ async function refreshGlobalHistory() {
                 const sec = r.duration||0;
                 const dur = sec>=3600 ? Math.floor(sec/3600)+'h '+Math.floor((sec%3600)/60)+'m' : Math.floor(sec/60)+'m';
                 const rc = r.result==='finished' ? 'text-brand' : r.result==='error' ? 'text-danger' : 'text-warning';
-                const hasSamples = r.temp_samples && r.temp_samples.length > 1;
+                const hasSamples = (r.sample_count || 0) > 1; // the samples load when the chart opens
                 const isExtra = i >= 5;
                 const TEMP_CHART_LABEL = 'Temperature chart';
                 const tempsBtn = hasSamples
@@ -308,7 +385,7 @@ async function refreshGlobalHistory() {
                     + '<td class="py-2 pr-4 text-right">' + noteBtn + tempsBtn + '</td>'
                     + '</tr>';
                 const chartRow = '<tr id="hc-' + uid + '" class="' + chartRowClass + '"' + extraAttr + '>'
-                    + '<td colspan="6" class="px-4 py-3">' + (hasSamples ? buildTempChartSVG(r.temp_samples, sec) : '') + '</td>'
+                    + '<td colspan="6" class="px-4 py-3"></td>'
                     + '</tr>';
                 return dataRow + chartRow;
             }).join('');
@@ -338,6 +415,10 @@ async function refreshGlobalHistory() {
                 + '</div>';
         }).join('');
 
-        content.innerHTML = '<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">' + cards + '</div>';
-    } catch (_) { content.innerHTML = '<p class="text-danger text-sm py-4 text-center">Could not load history. Is the Bridge still running?</p>'; }
+        const moreBtn = records.length < _historyTotal
+            ? '<div class="mt-3 text-center"><button onclick="loadMoreHistory(this)" class="btn-outline">Load more</button>'
+              + '<p class="text-[11px] text-text-2 mt-1">Showing ' + records.length + ' of ' + _historyTotal + ' prints.</p></div>'
+            : '';
+        content.innerHTML = pendingBanner + '<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">' + cards + '</div>' + moreBtn;
+    }
 }

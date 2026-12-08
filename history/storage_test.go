@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"runtime"
 	"testing"
+
+	"foxtrack-bridge/version"
 )
 
 func corruptBackups(t *testing.T) []string {
@@ -57,9 +59,10 @@ func TestAppend_UnreadableFileIsLeftAlone(t *testing.T) {
 	}
 }
 
-// A file that does not parse is real corruption: it is backed up, never
-// deleted, and a new file is started.
-func TestAppend_BrokenJSONIsBackedUp(t *testing.T) {
+// A history.json that does not parse is real corruption: a copy is kept as
+// history.json.corrupt-<time>, history.json itself is left as it is, and the
+// store starts from what could be read.
+func TestMigrate_BrokenJSONIsBackedUp(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	p := historyPath()
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -69,8 +72,9 @@ func TestAppend_BrokenJSONIsBackedUp(t *testing.T) {
 	if err := os.WriteFile(p, broken, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("Load of broken JSON: err = %v, want ErrCorrupt", err)
+	recs, err := Load()
+	if err != nil || len(recs) != 0 {
+		t.Fatalf("Load of broken JSON = %+v, %v; want nothing and no error", recs, err)
 	}
 	if err := Append(Record{PrinterName: "B", StartTime: 9, Result: "finished"}); err != nil {
 		t.Fatal(err)
@@ -82,16 +86,19 @@ func TestAppend_BrokenJSONIsBackedUp(t *testing.T) {
 	if got, _ := os.ReadFile(b[0]); !bytes.Equal(got, broken) {
 		t.Errorf("backup = %q, want the original bytes", got)
 	}
-	recs, err := Load()
+	if got, _ := os.ReadFile(p); !bytes.Equal(got, broken) {
+		t.Errorf("history.json was changed: %q", got)
+	}
+	recs, err = Load()
 	if err != nil || len(recs) != 1 || recs[0].PrinterName != "B" {
-		t.Errorf("new file = %+v (%v), want only the new record", recs, err)
+		t.Errorf("new store = %+v (%v), want only the new record", recs, err)
 	}
 }
 
-// A history.json written by an older Bridge (indented) loads, takes a new
-// record, and keeps every old record exactly. The new file is compact JSON
-// that the same reader, and so every older Bridge, still parses.
-func TestAppend_OldIndentedFileKeepsEveryRecord(t *testing.T) {
+// A history.json written by an older Bridge (indented) migrates to
+// history.jsonl with every record kept, takes a new record, and history.json
+// stays exactly as it was.
+func TestMigrate_OldIndentedFileKeepsEveryRecord(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	wh := 41.5
 	old := []Record{
@@ -127,24 +134,14 @@ func TestAppend_OldIndentedFileKeepsEveryRecord(t *testing.T) {
 	if b := corruptBackups(t); len(b) != 0 {
 		t.Fatalf("an old indented file was treated as corrupt: %v", b)
 	}
-	raw, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Contains(raw, []byte("\n")) {
-		t.Error("history.json is still indented")
-	}
-	var plain []Record // the decoder every Bridge version uses
-	if err := json.Unmarshal(raw, &plain); err != nil {
-		t.Fatalf("new file does not parse: %v", err)
+	if got, _ := os.ReadFile(p); !bytes.Equal(got, data) {
+		t.Fatal("history.json was changed")
 	}
 	got, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(got, plain) {
-		t.Error("Load and a plain decode disagree")
-	}
+	next.WrittenBy = version.AppVersion
 	want := append(append([]Record{}, old...), next)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("records after append differ:\n got %+v\nwant %+v", got, want)

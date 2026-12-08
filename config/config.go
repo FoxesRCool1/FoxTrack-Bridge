@@ -13,6 +13,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"foxtrack-bridge/version"
 )
 
 type Config struct {
@@ -20,6 +22,15 @@ type Config struct {
 	// any before it, and SaveConfig uses that to never write an older snapshot
 	// over a newer one. Unexported, so it is never written to config.json.
 	gen uint64
+
+	// extra holds the top-level keys this build does not know, kept as read so
+	// SaveConfig writes them back. A key a newer build added then survives a
+	// save by this one. Unexported: never part of an API body.
+	extra map[string]json.RawMessage
+
+	// WrittenBy is the app version that last saved the file. A newer version
+	// than this build means the file came from a newer build (a downgrade).
+	WrittenBy string `json:"written_by,omitempty"`
 
 	APIKey          string    `json:"api_key"`
 	FoxTrack2APIKey string    `json:"foxtrack2_api_key,omitempty"`
@@ -253,6 +264,10 @@ type Printer struct {
 	// Plug is the smart plug this printer is powered through, if any.
 	// Optional and additive: a printer without it keeps loading unchanged.
 	Plug *Plug `json:"plug,omitempty"`
+
+	// extra holds the keys of this printer that this build does not know, kept
+	// as read so a save writes them back (see Config.extra).
+	extra map[string]json.RawMessage
 }
 
 // Printer kinds, as sent to FoxTrack in printer_kind.
@@ -354,6 +369,7 @@ func (c *Config) Clone() *Config {
 	}
 	out := *c
 	out.gen = cloneGen.Add(1)
+	out.extra = cloneRaw(c.extra)
 	if c.Printers != nil {
 		out.Printers = make([]Printer, len(c.Printers))
 		copy(out.Printers, c.Printers)
@@ -361,6 +377,7 @@ func (c *Config) Clone() *Config {
 			if names := c.Printers[i].PreviousNames; names != nil {
 				out.Printers[i].PreviousNames = append([]string(nil), names...)
 			}
+			out.Printers[i].extra = cloneRaw(c.Printers[i].extra)
 			if g := c.Printers[i].Plug; g != nil {
 				cp := *g
 				out.Printers[i].Plug = &cp
@@ -392,13 +409,10 @@ func legacyConfigPath() string {
 	return filepath.Join(filepath.Dir(exe), "config", "config.json")
 }
 
-// configPath returns the preferred persistent user config location.
+// configPath returns the preferred persistent user config location. It is
+// always inside ConfigDir, so --data-dir moves it with everything else.
 func configPath() string {
-	base, err := os.UserConfigDir()
-	if err != nil || base == "" {
-		return legacyConfigPath()
-	}
-	return filepath.Join(base, "FoxTrack-Bridge", "config.json")
+	return filepath.Join(ConfigDir(), "config.json")
 }
 
 // ErrCorrupt wraps a config file that was read but could not be parsed. Only
@@ -425,6 +439,9 @@ func LoadConfig() (*Config, error) {
 	// be written to the preferred one.
 	fromLegacy := false
 	data, err := os.ReadFile(preferredPath)
+	if errors.Is(err, os.ErrNotExist) && DataDirOverridden() {
+		return nil, err // a chosen data folder never reads the legacy location
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		legacyData, legacyErr := os.ReadFile(legacyPath)
 		if legacyErr != nil {
@@ -443,21 +460,44 @@ func LoadConfig() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	var cfg Config
-	if err := json.Unmarshal(data, &cfg); err != nil {
+	// restored: the config in memory came from a backup because config.json
+	// would not parse, so it has to be written back to config.json.
+	restored := false
+	cfg, perr := ParseConfig(data)
+	if perr != nil && !fromLegacy {
+		if rc, ok := recoverFromBackups(preferredPath, perr); ok {
+			cfg, perr, restored = rc, nil, true
+		}
+	}
+	if perr != nil {
 		// A corrupt preferred file with a good legacy one behind it: keep the
 		// corrupt file as a backup and carry on from the legacy copy, which
 		// the save below migrates back to the preferred path.
 		legacyData, legacyErr := os.ReadFile(legacyPath)
-		if legacyErr != nil || preferredPath == legacyPath || json.Unmarshal(legacyData, &cfg) != nil {
-			return nil, fmt.Errorf("%w: %v", ErrCorrupt, err)
+		if legacyErr != nil || DataDirOverridden() || preferredPath == legacyPath {
+			return nil, fmt.Errorf("%w: %v", ErrCorrupt, perr)
+		}
+		lcfg, lerr := ParseConfig(legacyData)
+		if lerr != nil {
+			return nil, fmt.Errorf("%w: %v", ErrCorrupt, perr)
 		}
 		backup, berr := backupFile(preferredPath)
 		if berr != nil {
-			return nil, fmt.Errorf("%w: %v", ErrCorrupt, err)
+			return nil, fmt.Errorf("%w: %v", ErrCorrupt, perr)
 		}
-		log.Printf("ERROR: %s failed to load (%v); it was backed up to %s and the older config at %s is used instead", preferredPath, err, backup, legacyPath)
+		log.Printf("ERROR: %s failed to load (%v); it was backed up to %s and the older config at %s is used instead", preferredPath, perr, backup, legacyPath)
+		// Never silently: the legacy copy may be years old, so the dashboard
+		// says which file the settings came from.
+		legacyDate := time.Now()
+		if fi, err := os.Stat(legacyPath); err == nil {
+			legacyDate = fi.ModTime()
+		}
+		SetRecovered(&Recovery{From: legacyPath, Date: legacyDate, CorruptBackup: backup, Legacy: true})
+		cfg = lcfg
 		fromLegacy = true
+	}
+	if !fromLegacy && !restored {
+		noteDowngrade(preferredPath, data, cfg)
 	}
 
 	backfilled := false
@@ -477,8 +517,11 @@ func LoadConfig() (*Config, error) {
 	// Two printers under one name collide everywhere a name is the key.
 	renamed := dedupePrinterNames(cfg.Printers)
 
-	if fromLegacy || backfilled || renamed {
-		err := SaveConfig(&cfg)
+	if fromLegacy || restored || backfilled || renamed {
+		err := SaveConfig(cfg)
+		if err == nil && fromLegacy {
+			retireLegacy(legacyPath, preferredPath)
+		}
 		if err != nil && renamed {
 			log.Printf("WARNING: failed to save the renamed duplicate printers (%v); they are renamed again on the next start", err)
 		}
@@ -491,11 +534,58 @@ func LoadConfig() (*Config, error) {
 		_ = os.Chmod(preferredPath, 0600)
 	}
 
-	return &cfg, nil
+	return cfg, nil
+}
+
+// DataDirEnv names the environment variable that moves the data folder, the
+// same as the --data-dir flag. It lets two Bridges run side by side.
+const DataDirEnv = "FOXTRACK_BRIDGE_DATA_DIR"
+
+var (
+	dataDirMu       sync.RWMutex
+	dataDirOverride string
+)
+
+// SetDataDir moves every data file (config, history, backups, logs) to dir.
+// Called once at startup from the --data-dir flag; "" restores the default.
+func SetDataDir(dir string) {
+	if dir != "" {
+		if abs, err := filepath.Abs(dir); err == nil {
+			dir = abs
+		}
+	}
+	dataDirMu.Lock()
+	dataDirOverride = dir
+	dataDirMu.Unlock()
+}
+
+// DataDirOverridden reports whether --data-dir or FOXTRACK_BRIDGE_DATA_DIR
+// chose the folder. The legacy location next to the program is then never
+// read: a second Bridge must not pick up the first one's old config.
+func DataDirOverridden() bool {
+	dataDirMu.RLock()
+	set := dataDirOverride != ""
+	dataDirMu.RUnlock()
+	return set || strings.TrimSpace(os.Getenv(DataDirEnv)) != ""
 }
 
 // ConfigDir returns the directory where FoxTrack Bridge stores its data files.
+// It is the only source of that folder: --data-dir (SetDataDir) first, then
+// FOXTRACK_BRIDGE_DATA_DIR, then <user config dir>/FoxTrack-Bridge, then a
+// config folder next to the program.
 func ConfigDir() string {
+	dataDirMu.RLock()
+	override := dataDirOverride
+	dataDirMu.RUnlock()
+	if override != "" {
+		return override
+	}
+	if env := strings.TrimSpace(os.Getenv(DataDirEnv)); env != "" {
+		if abs, err := filepath.Abs(env); err == nil {
+			return abs
+		}
+		return env
+	}
 	base, err := os.UserConfigDir()
 	if err != nil || base == "" {
 		exe, _ := os.Executable()
@@ -533,7 +623,11 @@ func SaveConfig(cfg *Config) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
+	out := *cfg
+	if version.IsValid(version.AppVersion) || out.WrittenBy == "" {
+		out.WrittenBy = version.AppVersion
+	}
+	data, err := json.MarshalIndent(&out, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -570,7 +664,34 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, path)
+	return renameWithRetry(tmpName, path)
+}
+
+// Rename retry. On Windows an antivirus scanner or the search indexer can hold
+// the file for a moment and the rename fails with an access error; trying
+// again for about two seconds gets past it. Harmless elsewhere. The hooks are
+// variables so a test can run it without waiting.
+var (
+	renameFile     = os.Rename
+	renameSleep    = time.Sleep
+	renameAttempts = 20
+	renameWait     = 100 * time.Millisecond
+)
+
+func renameWithRetry(from, to string) error {
+	var err error
+	for i := 0; i < renameAttempts; i++ {
+		if err = renameFile(from, to); err == nil {
+			return nil
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return err // a missing folder will not come back by waiting
+		}
+		if i < renameAttempts-1 {
+			renameSleep(renameWait)
+		}
+	}
+	return err
 }
 
 // BackupCorrupt moves a config file that failed to load aside as

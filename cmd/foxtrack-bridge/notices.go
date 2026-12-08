@@ -15,6 +15,7 @@ import (
 // banner. Each has an id so setting it again replaces it and a fix clears it.
 const (
 	noticeStartup      = "startup"
+	noticeStartupError = "startup-error" // the Bridge could not start (startup_error.go)
 	noticeLocalNetwork = "local-network"
 )
 

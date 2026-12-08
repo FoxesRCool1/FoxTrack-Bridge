@@ -533,21 +533,3 @@ func printerSnapshot(ctx context.Context, p config.Printer) ([]byte, error) {
 		return nil, ctx.Err()
 	}
 }
-
-// mutateConfig changes the stored config under the lock and writes it. fn
-// works on a copy: it may refuse by returning an error, and a failed save
-// both leave the stored config as it was. The save runs under the lock so two
-// changes cannot overwrite each other.
-func mutateConfig(fn func(c *config.Config) error) error {
-	configMutex.Lock()
-	defer configMutex.Unlock()
-	next := configStore.Clone()
-	if err := fn(next); err != nil {
-		return err
-	}
-	if err := config.SaveConfig(next); err != nil {
-		return err
-	}
-	configStore = next
-	return nil
-}

@@ -197,6 +197,24 @@ Then open the dashboard. The welcome screen looks for printers on your network: 
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
+<a id="two-bridges"></a>
+
+### Running two Bridges / choosing the data folder
+
+The Bridge keeps its printers, settings and history in one data folder. Two Bridges on the same computer (for example one for a workshop and one for a lab) each need their own folder and their own port:
+
+```bash
+foxtrack-bridge --data-dir ~/bridge-lab --port 8081
+```
+
+- **Data folder:** `--data-dir <folder>` or the environment variable `FOXTRACK_BRIDGE_DATA_DIR`. The flag wins if both are set. It also applies to `--reset-password`. Without either, the Bridge uses its usual folder.
+- **Port:** `--port <number>` or the environment variable `FOXTRACK_BRIDGE_PORT` (1 to 65535, default 8080). The flag wins if both are set. If you see "Port is already in use", another program has that port: close it, or pick a different port this way.
+- **One Bridge per folder:** the Bridge locks its folder with a `bridge.lock` file (it also holds the Bridge's process id and port). Starting a second Bridge on the same folder just opens the dashboard of the one that is already running. If that one is not answering, the second says which folder is taken and exits.
+- **After an update or a reboot:** an automatic update restarts the Bridge with the same `--data-dir` and `--port`. **Start at Login** (tray menu) writes both flags into the login entry, and each data folder gets its own entry, so two Bridges both come back. An entry that is already on is brought up to date (program, folder and port) the next time that Bridge starts. For a systemd service or Docker, set the flags or variables in the unit or container.
+- **If the Bridge cannot start:** when it cannot read the config, it stays open and shows the reason in the dashboard address and in the tray icon's tooltip, and saves it with the time in `startup-error.txt` in the data folder. The file is removed after the next clean start. Your printers are not touched.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
 <a id="downloads"></a>
 
 ## ⬇️ Downloads
@@ -437,7 +455,7 @@ The assistant can only read. It can't change printers, control prints or change 
 
 **Settings > General > Back up and restore** downloads your printers and settings as one file, and restores them from it. The file holds no passwords, tokens or keys: not your FoxTrack tokens, printer access codes, plug, notification or MQTT secrets, dashboard password, API tokens, linked Bambu account or assistant key. Share links are not in it either. A restore never changes the dashboard password, API tokens, share links and Bambu account, and keeps the access codes, tokens and keys already saved for the same printers, channels and broker (the assistant key only when the backup uses the same AI provider). On a new machine, enter them again. With no dashboard password set, backup and restore work only on the computer the Bridge runs on; from another device, set a password first. Before a restore, the current settings are saved next to `config.json` as `config.json.before-import-<date>`.
 
-The Bridge also keeps a daily copy of `config.json` and `history.json` in a `backups` folder next to them, and keeps the last 7 of each. **Restore from file** accepts a backup file or a `config.json` copy. To move print history, copy `history.json` to the new computer while the Bridge is stopped.
+The Bridge also keeps a daily copy of `config.json` and the print history in a `backups` folder next to them, and keeps the last 7 of each; **Settings > General > Backups** lists them with a Restore button. **Restore from file** accepts a backup file or a `config.json` copy. To move print history, copy `history.jsonl` (and any `history-archive-*.jsonl` files) to the new computer while the Bridge is stopped.
 
 </details>
 
@@ -494,7 +512,7 @@ To open the dashboard through a reverse proxy on your own domain, see [Behind a 
 <details>
 <summary><b>Settings files and port</b></summary>
 
-`config.json`, `history.json` and `queue.json` live in `~/.config/FoxTrack-Bridge/` on Linux (or `$XDG_CONFIG_HOME/FoxTrack-Bridge`), `~/Library/Application Support/FoxTrack-Bridge/` on macOS and `%AppData%\FoxTrack-Bridge\` on Windows, with the daily copies in `backups/` next to them. If a file is damaged, the Bridge keeps it as `<name>.corrupt-<timestamp>` and starts fresh. It never deletes it.
+`config.json`, `history.jsonl` and `queue.json` live in `~/.config/FoxTrack-Bridge/` on Linux (or `$XDG_CONFIG_HOME/FoxTrack-Bridge`), `~/Library/Application Support/FoxTrack-Bridge/` on macOS and `%AppData%\FoxTrack-Bridge\` on Windows, with the daily copies in `backups/` next to them. If `config.json` is damaged, the Bridge keeps it as `config.json.corrupt-<timestamp>`, restores the newest backup that has printers, and says so on the dashboard. `history.json`, the file older versions wrote, is kept unchanged so going back a version still shows your history. The Bridge never deletes these files.
 
 The Bridge listens on port 8080. Change it with `--port 9000` or `FOXTRACK_BRIDGE_PORT=9000`; the flag wins if both are set. If the port is taken, the Bridge stops and says so. On Klipper machines 8080 is also the usual webcam port for Mainsail and Fluidd, so move one of them.
 

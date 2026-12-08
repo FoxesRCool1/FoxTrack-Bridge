@@ -1,6 +1,7 @@
 package history
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -122,9 +123,11 @@ func oldFixture() []map[string]any {
 	return []map[string]any{a, b, c, d}
 }
 
-// Records already in history.json are written back exactly, however many
-// samples they hold: an Append and a SetNote never thin them.
-func TestOldRecordsKeepEverySample(t *testing.T) {
+// The archive history.json keeps every sample of every old record. The new
+// history.jsonl holds the same records with long sample lists thinned to
+// MaxStoredTempSamples (first and last kept), and an Append and a SetNote
+// leave the other records alone.
+func TestMigrate_ThinsOnlyTheNewFile(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	p := historyPath()
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -142,12 +145,21 @@ func TestOldRecordsKeepEverySample(t *testing.T) {
 	if err != nil || len(before) != 4 {
 		t.Fatalf("the old file must load: %d records, %v", len(before), err)
 	}
-	if len(before[1].TempSamples) != 1440 {
-		t.Fatalf("fixture day-long record has %d samples", len(before[1].TempSamples))
-	}
-	var beforeRaw []any
-	if err := json.Unmarshal(raw, &beforeRaw); err != nil {
+	var full []Record
+	if err := json.Unmarshal(raw, &full); err != nil {
 		t.Fatal(err)
+	}
+	if len(full[1].TempSamples) != 1440 {
+		t.Fatalf("fixture day-long record has %d samples", len(full[1].TempSamples))
+	}
+	if len(before[1].TempSamples) != MaxStoredTempSamples {
+		t.Fatalf("migrated day-long record has %d samples, want %d", len(before[1].TempSamples), MaxStoredTempSamples)
+	}
+	if before[1].TempSamples[0] != full[1].TempSamples[0] || before[1].TempSamples[MaxStoredTempSamples-1] != full[1].TempSamples[1439] {
+		t.Fatal("first or last sample lost in thinning")
+	}
+	if !reflect.DeepEqual(before[2].TempSamples, full[2].TempSamples) {
+		t.Fatal("a short sample list must be kept as it is")
 	}
 
 	if err := Append(Record{PrinterName: "Fox", FileName: "new.gcode", StartTime: 1700400000, EndTime: 1700486400, Result: "finished", TempSamples: minuteSamples(1440)}); err != nil {
@@ -156,11 +168,9 @@ func TestOldRecordsKeepEverySample(t *testing.T) {
 	if _, err := SetNote("Fox", 1700400000, "New print"); err != nil {
 		t.Fatal(err)
 	}
-	// A note on the old day-long record rewrites it too.
 	if _, err := SetNote("Fox", 1700100000, "Glue stick, brim 8 mm"); err != nil {
 		t.Fatal(err)
 	}
-
 	after, err := Load()
 	if err != nil || len(after) != 5 {
 		t.Fatalf("after: %d records, %v", len(after), err)
@@ -170,24 +180,10 @@ func TestOldRecordsKeepEverySample(t *testing.T) {
 	if !reflect.DeepEqual(after[:4], want) {
 		t.Fatal("an old record changed")
 	}
-	if len(after[1].TempSamples) != 1440 {
-		t.Fatalf("the old record kept %d samples, want all 1440", len(after[1].TempSamples))
-	}
 	if len(after[4].TempSamples) != MaxStoredTempSamples || after[4].Note != "New print" {
 		t.Fatalf("new record: %d samples, note %q", len(after[4].TempSamples), after[4].Note)
 	}
-
-	// The same check on the file itself, value for value.
-	data, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var afterRaw []any
-	if err := json.Unmarshal(data, &afterRaw); err != nil {
-		t.Fatal(err)
-	}
-	beforeRaw[1].(map[string]any)["note"] = "Glue stick, brim 8 mm"
-	if len(afterRaw) != 5 || !reflect.DeepEqual(afterRaw[:4], beforeRaw) {
-		t.Fatal("an old record's JSON changed value")
+	if got, _ := os.ReadFile(p); !bytes.Equal(got, raw) {
+		t.Fatal("history.json was changed")
 	}
 }

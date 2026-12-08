@@ -276,14 +276,14 @@ func parseConfigBackup(body []byte) (*config.Config, error) {
 	if _, ok := raw["printers"]; !ok {
 		return nil, errNotABackup
 	}
-	var cfg config.Config
-	if err := json.Unmarshal(inner, &cfg); err != nil {
+	cfg, err := config.ParseConfig(inner) // keeps keys this build does not know
+	if err != nil {
 		return nil, errNotABackup
 	}
 	if cfg.Printers == nil {
 		cfg.Printers = []config.Printer{}
 	}
-	return &cfg, nil
+	return cfg, nil
 }
 
 // safePrinterID reports an ID of letters, digits, "-", "_" and "." only, at
@@ -361,6 +361,7 @@ func resolveConfigImport(old *config.Config, body []byte, confirmClear bool) (*c
 	// printers by name and takes their IDs; only the rest get a new one.
 	assignMissingIDs(cfg.Printers)
 	mergeVirtualPrinter(cfg, old, cfg.VirtualPrinter != nil)
+	config.CarryUnknown(cfg, old) // keys only a newer build knows stay
 	return cfg, nil
 }
 
@@ -469,12 +470,29 @@ func handleConfigImport(w http.ResponseWriter, r *http.Request) {
 	}
 	confirmClear := r.URL.Query().Get("confirm_clear_printers") == "true"
 
-	configMutex.Lock()
-	oldCfg := configStore
-	newCfg, err := resolveConfigImport(oldCfg, body, confirmClear)
+	// Applied only once the file is written: a failed save leaves the stored
+	// config as it was.
+	var backupName string
+	ch, err := changeConfigStrict(func(oldCfg *config.Config) (*config.Config, error) {
+		newCfg, err := resolveConfigImport(oldCfg, body, confirmClear)
+		if err != nil {
+			return nil, err
+		}
+		var prev *config.Config
+		if oldCfg != nil {
+			prev = oldCfg.Clone()
+		}
+		backupName, err = saveBeforeImport(prev)
+		if err != nil {
+			return nil, &configRefusal{http.StatusInternalServerError, "Could not save a copy of the current settings first, so nothing was changed (" + err.Error() + ")."}
+		}
+		return newCfg, nil
+	})
+	var refusal *configRefusal
 	if err != nil {
-		configMutex.Unlock()
 		switch {
+		case errors.As(err, &refusal):
+			writeErr(w, refusal.status, refusal.msg)
 		case errors.Is(err, errRefuseClearPrinters), errors.Is(err, errDuplicatePrinterName):
 			writeErr(w, http.StatusConflict, err.Error())
 		default:
@@ -482,24 +500,11 @@ func handleConfigImport(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	var prev *config.Config
-	if oldCfg != nil {
-		prev = oldCfg.Clone()
-	}
-	backupName, err := saveBeforeImport(prev)
-	if err != nil {
-		configMutex.Unlock()
-		writeErr(w, http.StatusInternalServerError, "Could not save a copy of the current settings first, so nothing was changed ("+err.Error()+").")
+	if ch.SaveErr != nil {
+		writeSaveRefused(w, ch.SaveErr)
 		return
 	}
-	snapshot := newCfg.Clone()
-	if saveErr := config.SaveConfig(snapshot); saveErr != nil {
-		configMutex.Unlock()
-		writeSaveRefused(w, saveErr)
-		return
-	}
-	configStore = newCfg
-	configMutex.Unlock()
+	oldCfg, snapshot := ch.Old, ch.Saved
 
 	syncPrinterConnections(oldCfg, snapshot)
 	applyImportedMQTTExport(snapshot)
