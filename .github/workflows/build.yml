@@ -1,0 +1,247 @@
+name: Build binaries
+
+# The one build matrix for every platform. release.yml (tags) and dev-build.yml
+# (manual dev builds) both call it, so the two can never drift apart.
+# It only builds: every binary and checksums.txt is kept as a workflow artifact.
+# It creates no release, no tag, and pushes nothing.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version baked into the binaries, with or without a leading v (2.7.0, 2.7.0-beta.1, 2.7.0-dev.abc1234)
+        required: true
+        type: string
+      ref:
+        description: Git ref to build; empty builds the ref that started the run
+        required: false
+        type: string
+        default: ''
+      retention-days:
+        description: Days the artifacts are kept
+        required: false
+        type: number
+        default: 14
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows
+            runner: windows-latest
+            goos: windows
+            goarch: amd64
+            asset: FoxTrack-Bridge-Windows.exe
+
+          - os: macos-intel
+            runner: macos-latest
+            goos: darwin
+            goarch: amd64
+            label: Intel
+            asset: FoxTrack-Bridge-macOS-Intel.zip
+
+          - os: macos-arm
+            runner: macos-latest
+            goos: darwin
+            goarch: arm64
+            label: Apple-Silicon
+            asset: FoxTrack-Bridge-macOS-Apple-Silicon.zip
+
+          - os: linux
+            runner: ubuntu-latest
+            goos: linux
+            goarch: amd64
+            asset: FoxTrack-Bridge-Linux
+
+          - os: linux-arm64
+            runner: ubuntu-latest
+            goos: linux
+            goarch: arm64
+            asset: FoxTrack-Bridge-Linux-ARM64
+
+          - os: linux-arm32
+            runner: ubuntu-latest
+            goos: linux
+            goarch: arm
+            asset: FoxTrack-Bridge-Linux-ARM32
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Resolve app version
+        id: version
+        shell: bash
+        env:
+          RAW_VERSION: ${{ inputs.version }}
+        run: |
+          CLEAN="${RAW_VERSION#v}"
+          if [[ ! "$CLEAN" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'$RAW_VERSION' is not a version like 2.7.0 or 2.7.0-beta.1"
+            exit 1
+          fi
+          echo "app_version=${CLEAN}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux system dependencies
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --fix-missing gcc
+
+      # --- GUI builds (systray, CGO enabled) ---
+
+      - name: Windows icon and version info
+        if: matrix.os == 'windows'
+        shell: bash
+        env:
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+        run: |
+          # go-winres wants numeric a.b.c.d; a dev or odd version becomes 0.0.0.0.
+          v="${APP_VERSION#v}"
+          if echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then v="$v.0"; else v="0.0.0.0"; fi
+          go install github.com/tc-hib/go-winres@v0.3.3
+          (cd cmd/foxtrack-bridge && "$(go env GOPATH)/bin/go-winres" make --in winres/winres.json --product-version "$v" --file-version "$v")
+
+      - name: Build (Windows GUI)
+        if: matrix.os == 'windows'
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: 1
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+        shell: pwsh
+        run: go build -ldflags="-s -w -H windowsgui -X foxtrack-bridge/version.AppVersion=$env:APP_VERSION" -o FoxTrack-Bridge-Windows.exe ./cmd/foxtrack-bridge
+
+      - name: Build (macOS GUI)
+        if: matrix.os == 'macos-intel' || matrix.os == 'macos-arm'
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 1
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+        run: |
+          go build -ldflags="-s -w -X foxtrack-bridge/version.AppVersion=${APP_VERSION}" -o foxtrack-bridge-bin ./cmd/foxtrack-bridge
+
+          APP_DIR="FoxTrack Bridge.app"
+          mkdir -p "$APP_DIR/Contents/MacOS"
+          mkdir -p "$APP_DIR/Contents/Resources"
+          cp foxtrack-bridge-bin "$APP_DIR/Contents/MacOS/foxtrack-bridge"
+          chmod +x "$APP_DIR/Contents/MacOS/foxtrack-bridge"
+
+          cat > "$APP_DIR/Contents/Info.plist" << PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+            "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key>
+            <string>foxtrack-bridge</string>
+            <key>CFBundleIdentifier</key>
+            <string>studio.foxtrack.bridge</string>
+            <key>CFBundleName</key>
+            <string>FoxTrack Bridge</string>
+            <key>CFBundleDisplayName</key>
+            <string>FoxTrack Bridge</string>
+            <key>CFBundleVersion</key>
+            <string>${APP_VERSION}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${APP_VERSION}</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>LSUIElement</key>
+            <true/>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+            <key>NSLocalNetworkUsageDescription</key>
+            <string>FoxTrack Bridge talks to 3D printers on your network.</string>
+          </dict>
+          </plist>
+          PLIST
+
+          codesign --deep --force --sign "-" "$APP_DIR"
+          zip -r "${{ matrix.asset }}" "$APP_DIR" --quiet
+
+      # --- Headless builds (no systray, CGO disabled) ---
+
+      - name: Build (Linux amd64)
+        if: matrix.os == 'linux'
+        env:
+          GOOS: linux
+          GOARCH: amd64
+          CGO_ENABLED: 0
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+        run: |
+          go build -tags headless -ldflags="-s -w -X foxtrack-bridge/version.AppVersion=${APP_VERSION} -X foxtrack-bridge/version.AppBuildVariant=headless" -o FoxTrack-Bridge-Linux ./cmd/foxtrack-bridge
+          # A dynamically linked binary needs a recent glibc and fails on older systems.
+          file FoxTrack-Bridge-Linux
+          file FoxTrack-Bridge-Linux | grep -q "statically linked" || { echo "FoxTrack-Bridge-Linux is not statically linked"; exit 1; }
+
+      - name: Build (Linux ARM64)
+        if: matrix.os == 'linux-arm64'
+        env:
+          GOOS: linux
+          GOARCH: arm64
+          CGO_ENABLED: 0
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+        run: go build -tags headless -ldflags="-s -w -X foxtrack-bridge/version.AppVersion=${APP_VERSION} -X foxtrack-bridge/version.AppBuildVariant=headless" -o FoxTrack-Bridge-Linux-ARM64 ./cmd/foxtrack-bridge
+
+      - name: Build (Linux ARM32)
+        if: matrix.os == 'linux-arm32'
+        env:
+          GOOS: linux
+          GOARCH: arm
+          GOARM: 7
+          CGO_ENABLED: 0
+          APP_VERSION: ${{ steps.version.outputs.app_version }}
+        run: go build -tags headless -ldflags="-s -w -X foxtrack-bridge/version.AppVersion=${APP_VERSION} -X foxtrack-bridge/version.AppBuildVariant=headless" -o FoxTrack-Bridge-Linux-ARM32 ./cmd/foxtrack-bridge
+
+      - name: Keep the binary as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: asset-${{ matrix.os }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days }}
+
+  checksums:
+    name: Generate checksums
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download every binary
+        uses: actions/download-artifact@v4
+        with:
+          pattern: asset-*
+          path: assets
+          merge-multiple: true
+
+      - name: Write checksums.txt and check all six binaries are there
+        run: |
+          expected="FoxTrack-Bridge-Windows.exe FoxTrack-Bridge-macOS-Intel.zip FoxTrack-Bridge-macOS-Apple-Silicon.zip FoxTrack-Bridge-Linux FoxTrack-Bridge-Linux-ARM64 FoxTrack-Bridge-Linux-ARM32"
+          for f in $expected; do
+            [ -s "assets/$f" ] || { echo "::error::missing or empty build: $f"; exit 1; }
+          done
+          [ "$(ls assets | wc -l)" -eq 6 ] || { echo "::error::unexpected files in assets"; ls -l assets; exit 1; }
+          (cd assets && sha256sum -- * ) > checksums.txt
+          cat checksums.txt
+
+      - name: Keep checksums.txt as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: checksums
+          path: checksums.txt
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days }}

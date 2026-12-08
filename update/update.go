@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -24,7 +26,58 @@ import (
 const (
 	repoOwner = "FoxesRCool1"
 	repoName  = "FoxTrack-Bridge"
+
+	// ChannelStable is the default: only the latest stable release is offered.
+	ChannelStable = "stable"
+	// ChannelBeta also offers prereleases (-beta.N, -rc.N).
+	ChannelBeta = "beta"
 )
+
+// Messages shown to the user. The raw detail goes to the log only.
+const (
+	msgCheckFailed    = "Couldn't check for updates. Try again later."
+	msgUpToDate       = "You already have the latest version."
+	msgDownloadFailed = "The update couldn't download. Check this computer's internet connection and try again."
+	msgNoVersion      = "This copy has no version number, so it can't check for updates."
+	msgAlreadyStaged  = "An update is already downloaded. Click Restart now to finish."
+	msgNothingStaged  = "There's no downloaded update yet. Click Update now first."
+)
+
+// apiBase is the GitHub API root; tests point it at an httptest server.
+var apiBase = "https://api.github.com"
+
+var (
+	channelMu     sync.RWMutex
+	channelSource func() string
+)
+
+// SetChannelSource tells the updater where to read the configured update
+// channel (config.json "update_channel"). Without a source, or with "" or any
+// unknown value, the channel is stable.
+func SetChannelSource(f func() string) {
+	channelMu.Lock()
+	channelSource = f
+	channelMu.Unlock()
+}
+
+// NormalizeChannel maps a config value to ChannelStable or ChannelBeta.
+// Missing, empty or unknown values mean stable.
+func NormalizeChannel(c string) string {
+	if strings.EqualFold(strings.TrimSpace(c), ChannelBeta) {
+		return ChannelBeta
+	}
+	return ChannelStable
+}
+
+func currentChannel() string {
+	channelMu.RLock()
+	f := channelSource
+	channelMu.RUnlock()
+	if f == nil {
+		return ChannelStable
+	}
+	return NormalizeChannel(f())
+}
 
 type Asset struct {
 	Name string `json:"name"`
@@ -72,6 +125,7 @@ var (
 	cacheMu      sync.Mutex
 	cachedAt     time.Time
 	cachedResult CheckResult
+	cachedChan   string
 
 	installMu         sync.Mutex
 	installInProgress bool
@@ -111,12 +165,13 @@ func CheckLatest(ctx context.Context) (CheckResult, error) {
 		return CheckResult{
 			CurrentVersion: version.AppVersion,
 			DevBuild:       true,
-			Notes:          "development build; update checks are disabled",
+			Notes:          msgNoVersion,
 		}, nil
 	}
 
+	channel := currentChannel()
 	cacheMu.Lock()
-	if time.Since(cachedAt) < 15*time.Minute && !cachedAt.IsZero() {
+	if time.Since(cachedAt) < 15*time.Minute && !cachedAt.IsZero() && cachedChan == channel {
 		res := cachedResult
 		cacheMu.Unlock()
 		// Not cached: an update installed since the check must show at once.
@@ -128,7 +183,7 @@ func CheckLatest(ctx context.Context) (CheckResult, error) {
 	current := version.AppVersion
 	res := CheckResult{CurrentVersion: current}
 
-	rel, err := fetchRelease(ctx)
+	rel, err := fetchRelease(ctx, channel)
 	if err != nil {
 		return res, err
 	}
@@ -144,41 +199,83 @@ func CheckLatest(ctx context.Context) (CheckResult, error) {
 
 	cacheMu.Lock()
 	cachedResult = res
+	cachedChan = channel
 	cachedAt = time.Now()
 	cacheMu.Unlock()
 
 	return res, nil
 }
 
-func fetchRelease(ctx context.Context) (*releaseResponse, error) {
-	url := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", repoOwner, repoName)
+// fetchRelease returns the release to offer on the given channel.
+//
+// Stable reads /releases/latest (GitHub never returns a prerelease or draft
+// there) and still refuses any tag with a "-" as defence in depth. Beta reads
+// /releases, skips drafts and picks the highest semver, prereleases included.
+func fetchRelease(ctx context.Context, channel string) (*releaseResponse, error) {
+	if channel == ChannelBeta {
+		return fetchBetaRelease(ctx)
+	}
+	var out releaseResponse
+	if err := getJSON(ctx, apiBase+fmt.Sprintf("/repos/%s/%s/releases/latest", repoOwner, repoName), &out); err != nil {
+		return nil, err
+	}
+	if out.Draft || out.Prerelease || out.TagName == "" || strings.Contains(out.TagName, "-") || !version.IsValid(out.TagName) {
+		log.Printf("[update] latest release %q is not a stable release; ignoring", out.TagName)
+		return nil, errors.New(msgCheckFailed)
+	}
+	return &out, nil
+}
+
+func fetchBetaRelease(ctx context.Context) (*releaseResponse, error) {
+	var list []releaseResponse
+	if err := getJSON(ctx, apiBase+fmt.Sprintf("/repos/%s/%s/releases?per_page=30", repoOwner, repoName), &list); err != nil {
+		return nil, err
+	}
+	var best *releaseResponse
+	for i := range list {
+		r := &list[i]
+		if r.Draft || r.TagName == "" || !version.IsValid(r.TagName) {
+			continue
+		}
+		if best == nil || version.Compare(r.TagName, best.TagName) > 0 {
+			best = r
+		}
+	}
+	if best == nil {
+		log.Printf("[update] no usable release in the releases list")
+		return nil, errors.New(msgCheckFailed)
+	}
+	return best, nil
+}
+
+// getJSON GETs a GitHub API URL and decodes the body. Any failure is logged in
+// full and returned as the short user-facing message.
+func getJSON(ctx context.Context, url string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		log.Printf("[update] release check: %v", err)
+		return errors.New(msgCheckFailed)
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "FoxTrack-Bridge-Updater")
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
 	if err != nil {
-		return nil, err
+		log.Printf("[update] release check: %v", err)
+		return errors.New(msgCheckFailed)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return nil, fmt.Errorf("github release check failed: %s (%s)", resp.Status, strings.TrimSpace(string(b)))
+		log.Printf("[update] github release check failed: %s (%s)", resp.Status, strings.TrimSpace(string(b)))
+		return errors.New(msgCheckFailed)
 	}
-
-	var out releaseResponse
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return nil, err
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		log.Printf("[update] release check: bad response: %v", err)
+		return errors.New(msgCheckFailed)
 	}
-	if out.Draft || out.TagName == "" {
-		return nil, fmt.Errorf("no valid stable release found")
-	}
-	return &out, nil
+	return nil
 }
 
 func pickAsset(assets []releaseAsset) (Asset, bool) {
@@ -227,7 +324,7 @@ func pickAssetFor(assets []releaseAsset, goos, goarch, buildVariant string) (Ass
 
 func StartInstall(ctx context.Context) error {
 	if !version.IsValid(version.AppVersion) {
-		return fmt.Errorf("development build (%s); update checks are disabled", version.AppVersion)
+		return errors.New(msgNoVersion)
 	}
 
 	if !CanReplaceExecutable() {
@@ -237,7 +334,7 @@ func StartInstall(ctx context.Context) error {
 	pendingMu.Lock()
 	if pendingUpdate != nil {
 		pendingMu.Unlock()
-		return fmt.Errorf("an update is already staged, restart to apply it")
+		return errors.New(msgAlreadyStaged)
 	}
 	pendingMu.Unlock()
 
@@ -254,12 +351,12 @@ func StartInstall(ctx context.Context) error {
 		installMu.Unlock()
 	}()
 
-	rel, err := fetchRelease(ctx)
+	rel, err := fetchRelease(ctx, currentChannel())
 	if err != nil {
 		return err
 	}
 	if version.Compare(version.AppVersion, rel.TagName) >= 0 {
-		return fmt.Errorf("already up to date")
+		return errors.New(msgUpToDate)
 	}
 	asset, ok := pickAsset(rel.Assets)
 	if !ok {
@@ -291,7 +388,8 @@ func downloadAndStage(ctx context.Context, asset Asset, checksumAsset Asset, has
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download failed: %s", resp.Status)
+		log.Printf("[update] download failed: %s", resp.Status)
+		return errors.New(msgDownloadFailed)
 	}
 
 	tmpDir, err := os.MkdirTemp("", "foxtrack-update-")
@@ -488,7 +586,7 @@ func RestartToApply() error {
 	pendingMu.Unlock()
 
 	if pending == nil {
-		return fmt.Errorf("no staged update pending restart")
+		return errors.New(msgNothingStaged)
 	}
 
 	cacheMu.Lock()

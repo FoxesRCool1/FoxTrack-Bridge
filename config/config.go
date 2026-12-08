@@ -25,6 +25,10 @@ type Config struct {
 	FoxTrack2APIKey string    `json:"foxtrack2_api_key,omitempty"`
 	Printers        []Printer `json:"printers"`
 	AutoUpdate      bool      `json:"auto_update,omitempty"`
+	// UpdateChannel picks which releases the updater offers: "" (missing) or
+	// "stable" reads only the latest stable release; "beta" also offers
+	// prereleases (-beta.N, -rc.N). Optional and additive.
+	UpdateChannel string `json:"update_channel,omitempty"`
 	// ListenLocalOnly binds the dashboard to 127.0.0.1 only. Off by default
 	// (every interface, as before); takes effect on the next start.
 	ListenLocalOnly bool `json:"listen_local_only,omitempty"`

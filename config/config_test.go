@@ -176,3 +176,28 @@ func TestRelayIdentityLegacyIsCurrentName(t *testing.T) {
 		t.Errorf("a 128-byte name: RelayIdentity = %q, %q, want the name kept", s, l)
 	}
 }
+
+func TestUpdateChannelRoundTripAndOmitEmpty(t *testing.T) {
+	b, err := json.Marshal(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "update_channel") {
+		t.Fatalf("empty channel must be omitted: %s", b)
+	}
+	var c Config
+	if err := json.Unmarshal([]byte(`{"update_channel":"beta","printers":[]}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	if c.UpdateChannel != "beta" {
+		t.Fatalf("got %q", c.UpdateChannel)
+	}
+	b, _ = json.Marshal(c)
+	if !strings.Contains(string(b), `"update_channel":"beta"`) {
+		t.Fatalf("not written back: %s", b)
+	}
+	var old Config
+	if err := json.Unmarshal([]byte(`{"api_key":"x"}`), &old); err != nil || old.UpdateChannel != "" {
+		t.Fatalf("old config must load with stable channel: %v %q", err, old.UpdateChannel)
+	}
+}

@@ -1,6 +1,36 @@
 # Changelog
 
-## v2.6.6
+Each release has one `## vX.Y.Z - YYYY-MM-DD` section. Its text is the release
+notes on GitHub and in the dashboard's update window (`scripts/changelog-notes.sh`
+reads it), so write it for the people who run the Bridge. Work not yet released
+goes under `## Unreleased`; `scripts/release.sh` refuses to release while that
+section is empty and renames it to the new version.
+
+## Unreleased
+
+**Settings and security**
+
+- Made the sign-in lockout count each visitor behind a local reverse proxy.
+- Added a "Security and sharing" tab to Settings.
+- Offered "Use this address" when a printer is found at a new address.
+
+**Printers**
+
+- Kept 300 temperature samples for each new print.
+- Refused the same printer twice, and accepted addresses written without `http://`.
+- Made maintenance tasks undoable.
+
+**Fixes**
+
+- Stopped the Bridge with a clear message when its port is already in use.
+- Kept the history when a read fails.
+- Made printer changes swap the saved config in one step, and followed redirects safely in notifications.
+- Restarted the Linux service when the installer upgrades it.
+- Translated more server messages and the Add button.
+- Updated the README and help text to match the screens.
+- Updated the FoxTrack docs to say "Bridge devices" where you link a Bridge.
+
+## v2.6.6 - 2026-11-24
 
 **Printers**
 
@@ -26,14 +56,14 @@
 - Fixed the Linux auto-update restarting on the wrong port.
 - Fixed settings from a newer version being lost when an older one opened them.
 
-## v2.6.5
+## v2.6.5 - 2026-11-16
 
 **Settings**
 
 - Listed Notifications and Maintenance under a plain "More" heading.
 - Kept only "Advanced" folded.
 
-## v2.6.4
+## v2.6.4 - 2026-11-16
 
 **Getting started**
 
@@ -73,7 +103,7 @@
 - Fixed sign-in errors showing as raw code on the login page.
 - Fixed "FoxTrack unlinked" showing when the unlink did not take.
 
-## v2.6.2
+## v2.6.2 - 2026-11-11
 
 **FoxTrack**
 
@@ -108,7 +138,7 @@
 - Fixed a new printer inheriting the access code of an old one with the same
   name.
 
-## v2.6.1
+## v2.6.1 - 2026-11-07
 
 **Printing**
 
@@ -196,7 +226,7 @@
 - MQTT export runs at most 4 commands at once; a flood from the broker is dropped instead of piling up.
 - Timelapse forgets a removed printer's capture state.
 
-## v2.5.3
+## v2.5.3 - 2026-11-03
 
 **Smart plugs**
 - A Bambu printer added through a Bambu account can now have a smart plug:
@@ -220,9 +250,9 @@
   apply. The light button always reads Light; its colour shows on or off.
 - Colours match the FoxTrack web app again.
 
-## v2.5.2
+## v2.5.2 - 2026-11-02
 
-The v2.7.0 notes below were never released on their own. Everything in them ships in v2.5.2.
+The notes below were never released on their own. Everything in them ships in v2.5.2.
 
 **Printer console: temperatures and home**
 - FoxTrack's opened printer, and the card's new Temps panel, can set the
@@ -309,7 +339,7 @@ The v2.7.0 notes below were never released on their own. Everything in them ship
   saves half-typed tokens.
 - Virtual printer: read timeouts, upload size and concurrency limits.
 
-## v2.7.0 notes (never released on their own; ship in v2.5.2)
+## Notes folded into v2.5.2 (never a release of their own)
 
 **OctoPrint printers**
 - Printers run by OctoPrint can be added with their address and an API key.

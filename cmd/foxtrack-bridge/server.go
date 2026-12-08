@@ -152,6 +152,14 @@ func StartServer(port int, onListening func()) error {
 		log.Printf("[startup] %s", msg)
 	}
 
+	update.SetChannelSource(func() string {
+		configMutex.RLock()
+		defer configMutex.RUnlock()
+		if configStore == nil {
+			return ""
+		}
+		return configStore.UpdateChannel
+	})
 	printJobs.loadSeen(config.ConfigDir())
 	go autoUpdateLoop()
 	go pollBridgeCommands()
@@ -1692,6 +1700,11 @@ func resolveConfigUpdate(old *config.Config, body []byte) (*config.Config, error
 	// failed would silently turn auto-update off.
 	if _, ok := raw["auto_update"]; !ok && old != nil {
 		newCfg.AutoUpdate = old.AutoUpdate
+	}
+	// update_channel is a string with no dashboard control yet, so a save from
+	// a dashboard that omits it must keep the stored channel.
+	if _, ok := raw["update_channel"]; !ok && old != nil {
+		newCfg.UpdateChannel = old.UpdateChannel
 	}
 	if _, ok := raw["listen_local_only"]; !ok && old != nil {
 		newCfg.ListenLocalOnly = old.ListenLocalOnly

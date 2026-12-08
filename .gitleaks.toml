@@ -1,0 +1,13 @@
+# Secret-scan settings for the public copy (.github/scripts/publish-public.sh).
+# Starts from gitleaks' default rules and only allows these made-up values that
+# the tests use as fixtures. Never add a real key here.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "fake values in tests"
+regexes = [
+  '''^0123456789abcdef$''',
+  '''^sk-abcdef123456$''',
+  '''^abcdefgh12345678$''',
+]
