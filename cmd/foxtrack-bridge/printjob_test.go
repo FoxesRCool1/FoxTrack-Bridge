@@ -277,17 +277,32 @@ func TestPrintFile_Running404SkipsTheJob(t *testing.T) {
 	}
 }
 
-func TestPrintFile_RunningAckFailureRetriesNextPoll(t *testing.T) {
+// A 5xx on the "running" ack never starts the print: Bridge reports it failed
+// (bridge_ack_failed) and answers a re-offer the same way.
+func TestPrintFile_Running5xxFailsAndNeverRuns(t *testing.T) {
 	e := newPrintEnv(t)
 	e.runningHTTP = http.StatusInternalServerError
 	cmd := e.command("c1", "Voron", "gcode", nil)
 	e.poll(cmd)
-	if e.count("upload:") != 0 {
-		t.Fatalf("job ran without an accepted ack: %v", e.snapshot())
+	if e.count("upload:") != 0 || e.count("ack:failed:"+errBridgeAckFailed) != 1 {
+		t.Fatalf("events = %v", e.snapshot())
 	}
 	e.runningHTTP = 0
-	e.poll(cmd)
-	if e.count("upload:") != 1 {
+	e.poll(cmd) // re-offered: the same failed answer, still no print
+	if e.count("upload:") != 0 || e.fileHits.Load() != 0 || e.count("ack:running") != 0 || e.count("ack:failed:"+errBridgeAckFailed) != 2 {
+		t.Fatalf("events after the re-offer = %v", e.snapshot())
+	}
+}
+
+// The failed post is retried until it lands.
+func TestPrintFile_Running5xxFailedPostIsRetried(t *testing.T) {
+	e := newPrintEnv(t)
+	e.runningHTTP = http.StatusBadGateway
+	e.mu.Lock()
+	e.ackFail["failed"] = 3
+	e.mu.Unlock()
+	e.poll(e.command("c1", "Voron", "gcode", nil))
+	if e.count("ack500:failed") != 3 || e.count("ack:failed:"+errBridgeAckFailed) != 1 || e.count("upload:") != 0 {
 		t.Fatalf("events = %v", e.snapshot())
 	}
 }

@@ -137,6 +137,7 @@ func StartServer(port int, onListening func()) error {
 		log.Printf("[startup] %s", msg)
 	}
 
+	printJobs.loadSeen(config.ConfigDir())
 	go autoUpdateLoop()
 	go pollBridgeCommands()
 	go backup.Loop()
@@ -462,8 +463,24 @@ func writeAllowed(r *http.Request) bool {
 	case origin != "" && sameOrigin(origin, r.Host):
 		return true
 	}
-	return isFoxTrackWebOrigin(origin) &&
-		(strings.HasPrefix(r.URL.Path, "/api/control/") || strings.HasPrefix(r.URL.Path, "/api/camera/"))
+	// The FoxTrack site may reach the camera route only. /api/control/ is
+	// same-origin (the dashboard) or no-Origin (scripts): a browser on another
+	// site picks the printer by name, which is not unique across Bridges.
+	return isFoxTrackWebOrigin(origin) && strings.HasPrefix(r.URL.Path, "/api/camera/")
+}
+
+// crossOriginRequest reports a browser request from another site, judged the
+// way writeAllowed judges a write (Sec-Fetch-Site, then Origin against Host).
+func crossOriginRequest(r *http.Request) bool {
+	site := r.Header.Get("Sec-Fetch-Site")
+	origin := r.Header.Get("Origin")
+	switch {
+	case site == "same-origin" || site == "none":
+		return false
+	case origin == "":
+		return false
+	}
+	return !sameOrigin(origin, r.Host)
 }
 
 // hostAllowed blocks DNS rebinding: a public site whose name was re-pointed
@@ -661,9 +678,9 @@ func handleRelayHealth(w http.ResponseWriter, r *http.Request) {
 
 // handleFoxTrackCheck tries the saved bridge token once against FoxTrack, so
 // Settings can say "Connected" or why not right after a save, before any
-// printer has reported. It makes the same GET the command poll makes (pending
-// commands stay pending until acked, and the answer updates the dashboard's
-// FoxTrack warning the same way). Always 200 {"state", "message"}.
+// printer has reported. It calls checkFoxTrackLink (bridge-commands?check=1),
+// which takes no command, and the answer updates the dashboard's FoxTrack
+// warning the same way the poll's does. Always 200 {"state", "message"}.
 func handleFoxTrackCheck(w http.ResponseWriter, r *http.Request) {
 	jsonHeaders(w)
 	if r.Method != "GET" {
@@ -678,7 +695,7 @@ func handleFoxTrackCheck(w http.ResponseWriter, r *http.Request) {
 	configMutex.RUnlock()
 	state, msg := "not_set", ""
 	if key != "" {
-		_, err := fetchBridgeCommands(key)
+		err := checkFoxTrackLink(key)
 		state, msg = foxtrackCheckState(err)
 		if err != nil {
 			log.Printf("[foxtrack] token check: %v", err)
@@ -797,7 +814,12 @@ func handleUpdateRestart(w http.ResponseWriter, r *http.Request) {
 // driver accepts (runControl routes each one).
 func handleControl(w http.ResponseWriter, r *http.Request) {
 	jsonHeaders(w)
-	allowWebOrigin(w, r)
+	// No CORS headers here: another site (FoxTrack's page included) may not
+	// control a printer by name. FoxTrack falls back to its command queue.
+	if crossOriginRequest(r) {
+		writeErr(w, http.StatusForbidden, "cross-origin control refused")
+		return
+	}
 	if r.Method == "OPTIONS" {
 		return
 	}
@@ -2571,9 +2593,52 @@ func isBambuPrinterConfig(p config.Printer) bool {
 	return strings.TrimSpace(p.LANCode) != ""
 }
 
+// autoUpdateIdleWait is how long an automatic restart waits for pending acks
+// and print_file jobs to finish.
+const autoUpdateIdleWait = 30 * time.Minute
+
+// waitForIdleBeforeRestart waits up to max for the command acks and print jobs
+// to finish, so an update never cuts a result ack or a file transfer short.
+// It reports whether the Bridge is idle.
+func waitForIdleBeforeRestart(max time.Duration) bool {
+	deadline := time.Now().Add(max)
+	for printJobs.pendingWork() > 0 {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(5 * time.Second)
+	}
+	return true
+}
+
 // autoUpdateLoop runs in the background and applies updates automatically when
 // the AutoUpdate setting is enabled. It waits 2 minutes on startup (so the
 // user has a chance to disable it if needed), then checks every hour.
+// Seams for tests.
+var (
+	updateHasPending = update.HasPendingRestart
+	updateRestart    = update.RestartToApply
+	exitAfterUpdate  = func() { time.Sleep(700 * time.Millisecond); os.Exit(0) }
+)
+
+// applyStagedUpdate restarts into a staged update once no ack or print job is
+// pending. It reports false, leaving the update staged, when the Bridge is
+// still busy after idleWait: the loop then tries again on its next pass
+// instead of installing a second time.
+func applyStagedUpdate(idleWait time.Duration) bool {
+	if !waitForIdleBeforeRestart(idleWait) {
+		log.Printf("[auto-update] update staged; not restarting while an ack or a print job is pending, will try again")
+		return false
+	}
+	log.Printf("[auto-update] update staged; restarting to apply it")
+	if err := updateRestart(); err != nil {
+		log.Printf("[auto-update] restart failed: %v", err)
+		return false
+	}
+	exitAfterUpdate()
+	return true
+}
+
 func autoUpdateLoop() {
 	time.Sleep(2 * time.Minute)
 	loggedReadOnly := false
@@ -2597,6 +2662,10 @@ func autoUpdateLoop() {
 				log.Printf("[auto-update] unavailable in this environment: the binary location is read-only; update by pulling a new image or replacing the binary")
 				loggedReadOnly = true
 			}
+		} else if enabled && updateHasPending() {
+			// Staged on an earlier pass but the Bridge was busy: do not check
+			// or install again (StartInstall refuses), just try the restart.
+			applyStagedUpdate(autoUpdateIdleWait)
 		} else if enabled {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			result, err := update.CheckLatest(ctx)
@@ -2611,13 +2680,7 @@ func autoUpdateLoop() {
 				if err != nil {
 					log.Printf("[auto-update] install failed: %v", err)
 				} else {
-					log.Printf("[auto-update] update staged; restarting to apply %s", result.LatestVersion)
-					if err := update.RestartToApply(); err != nil {
-						log.Printf("[auto-update] restart failed: %v", err)
-					} else {
-						time.Sleep(700 * time.Millisecond)
-						os.Exit(0)
-					}
+					applyStagedUpdate(autoUpdateIdleWait)
 				}
 			} else if !result.Available {
 				log.Printf("[auto-update] already up to date (%s)", result.CurrentVersion)

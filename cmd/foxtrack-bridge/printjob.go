@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -34,8 +35,11 @@ const (
 	maxPrintFileBytes = 60 << 20
 	cacheMaxFiles     = 20
 	cacheMaxBytes     = 1 << 30
-	seenCommandTTL    = time.Hour
-	maxErrorChars     = 500
+	// seenCommandTTL is how long a handled command id is remembered. FoxTrack
+	// re-offers a pending command for minutes, but the ids are kept on disk
+	// (seen-commands.json) for a day so a restart never runs one twice.
+	seenCommandTTL = 24 * time.Hour
+	maxErrorChars  = 500
 )
 
 // printJobTimeout: FoxTrack fails a running command after 15 minutes for a
@@ -106,24 +110,210 @@ var (
 // (FoxTrack re-sends a pending command on every poll), printers with a job in
 // flight, and cache files a running job is using.
 type printJobTracker struct {
-	mu    sync.Mutex
-	seen  map[string]time.Time
-	busy  map[string]bool
-	inUse map[string]int
-	wg    sync.WaitGroup // tests wait on it
+	mu   sync.Mutex
+	seen map[string]time.Time
+	// failed holds the ids Bridge refused to run (the "running" ack got a
+	// 5xx): a re-offer is answered with the same failed result.
+	failed  map[string]bool
+	failing map[string]bool // results being posted right now (one poster per id)
+	// results holds a quick command's result until its ack lands.
+	results    map[string]bridgeCommandResult
+	saveWarned bool
+	path       string // seen-commands.json; "" keeps the set in memory only
+	pending    int    // acks and jobs still in flight
+	busy       map[string]bool
+	inUse      map[string]int
+	wg         sync.WaitGroup // tests wait on it
 
 	locksMu   sync.Mutex
 	fileLocks map[string]*sync.Mutex
 }
 
-var printJobs = &printJobTracker{seen: map[string]time.Time{}, busy: map[string]bool{}, inUse: map[string]int{}}
+var printJobs = &printJobTracker{seen: map[string]time.Time{}, failed: map[string]bool{}, busy: map[string]bool{}, inUse: map[string]int{}}
 
 func (t *printJobTracker) pruneSeen(now time.Time) {
 	for id, at := range t.seen {
 		if now.Sub(at) > seenCommandTTL {
 			delete(t.seen, id)
+			delete(t.failed, id)
+			delete(t.results, id)
 		}
 	}
+}
+
+// begin and end bracket work that must finish before an automatic restart: an
+// ack still being retried, or a print_file job.
+func (t *printJobTracker) begin() {
+	t.wg.Add(1)
+	t.mu.Lock()
+	t.pending++
+	t.mu.Unlock()
+}
+
+func (t *printJobTracker) end() {
+	t.mu.Lock()
+	t.pending--
+	t.mu.Unlock()
+	t.wg.Done()
+}
+
+func (t *printJobTracker) pendingWork() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.pending
+}
+
+// seenFile is the on-disk form of the seen set.
+type seenFile struct {
+	Seen map[string]seenEntry `json:"seen"`
+}
+
+type seenEntry struct {
+	At      time.Time `json:"at"`
+	Outcome string    `json:"outcome,omitempty"` // "failed" when Bridge refused to run it
+	// Status and Error hold a quick command's result until its ack lands, so
+	// a restart in between can still report it when FoxTrack re-offers it.
+	Status string `json:"status,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// loadSeen reads seen-commands.json (under dir) and keeps writing there. A
+// missing or unreadable file starts an empty set; the file is never deleted.
+func (t *printJobTracker) loadSeen(dir string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.path = filepath.Join(dir, "seen-commands.json")
+	data, err := os.ReadFile(t.path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("[bridge-commands] could not read %s: %v", t.path, err)
+		}
+		return
+	}
+	var f seenFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		log.Printf("[bridge-commands] %s is not readable (%v); starting with no seen commands", t.path, err)
+		return
+	}
+	for id, e := range f.Seen {
+		if e.At.IsZero() {
+			continue
+		}
+		if cur, ok := t.seen[id]; ok && cur.After(e.At) {
+			continue
+		}
+		t.seen[id] = e.At
+		if e.Outcome == "failed" {
+			if t.failed == nil {
+				t.failed = map[string]bool{}
+			}
+			t.failed[id] = true
+		}
+		if e.Status != "" {
+			if t.results == nil {
+				t.results = map[string]bridgeCommandResult{}
+			}
+			t.results[id] = bridgeCommandResult{CommandID: id, Status: e.Status, ErrorMessage: e.Error}
+		}
+	}
+	t.pruneSeen(time.Now())
+}
+
+// saveSeenLocked writes the set. Callers hold t.mu. A failed write is logged:
+// the in-memory set still protects until the next restart.
+func (t *printJobTracker) saveSeenLocked() {
+	if t.path == "" {
+		return
+	}
+	f := seenFile{Seen: make(map[string]seenEntry, len(t.seen))}
+	for id, at := range t.seen {
+		e := seenEntry{At: at}
+		if t.failed[id] {
+			e.Outcome = "failed"
+		}
+		if r, ok := t.results[id]; ok {
+			e.Status, e.Error = r.Status, r.ErrorMessage
+		}
+		f.Seen[id] = e
+	}
+	data, err := json.Marshal(f)
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(t.path), 0o755)
+	}
+	if err == nil {
+		err = config.WriteFileAtomic(t.path, data, 0o600)
+	}
+	if err != nil && !t.saveWarned {
+		t.saveWarned = true // once per process: a read-only data folder fails on every command
+		log.Printf("[bridge-commands] could not save %s (later failures not logged): %v", t.path, err)
+	}
+}
+
+// setResult keeps a quick command's result until its ack lands.
+func (t *printJobTracker) setResult(id string, r bridgeCommandResult) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.results == nil {
+		t.results = map[string]bridgeCommandResult{}
+	}
+	t.results[id] = r
+	t.saveSeenLocked()
+}
+
+func (t *printJobTracker) clearResult(id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, ok := t.results[id]; ok {
+		delete(t.results, id)
+		t.saveSeenLocked()
+	}
+}
+
+func (t *printJobTracker) storedResult(id string) (bridgeCommandResult, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	r, ok := t.results[id]
+	return r, ok
+}
+
+// markFailed records that Bridge refused to run the command.
+func (t *printJobTracker) markFailed(id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.pruneSeen(time.Now())
+	t.seen[id] = time.Now()
+	if t.failed == nil {
+		t.failed = map[string]bool{}
+	}
+	t.failed[id] = true
+	t.saveSeenLocked()
+}
+
+func (t *printJobTracker) hasFailed(id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.failed[id]
+}
+
+// claimPost reserves the right to post the failed result for id, so a
+// re-offer on every poll does not start a second poster.
+func (t *printJobTracker) claimPost(id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.failing[id] {
+		return false
+	}
+	if t.failing == nil {
+		t.failing = map[string]bool{}
+	}
+	t.failing[id] = true
+	return true
+}
+
+func (t *printJobTracker) releasePost(id string) {
+	t.mu.Lock()
+	delete(t.failing, id)
+	t.mu.Unlock()
 }
 
 func (t *printJobTracker) hasSeen(id string) bool {
@@ -139,6 +329,7 @@ func (t *printJobTracker) markSeen(id string) {
 	defer t.mu.Unlock()
 	t.pruneSeen(time.Now())
 	t.seen[id] = time.Now()
+	t.saveSeenLocked()
 }
 
 func (t *printJobTracker) lockPrinter(name string) bool {
@@ -220,6 +411,12 @@ func findBridgePrinter(externalID string) (p config.Printer, isBambu bool, mq mq
 // startPrintFile runs on the poll loop. It must stay quick: dedupe, match,
 // ack "running", start the goroutine.
 func startPrintFile(apiKey string, cmd bridgeCommand) {
+	if printJobs.hasFailed(cmd.ID) {
+		// Refused earlier (the running ack got a 5xx) and FoxTrack offers it
+		// again: give the same answer, never run it.
+		reportAckFailed(apiKey, cmd, cmd.ExternalID)
+		return
+	}
 	if printJobs.hasSeen(cmd.ID) {
 		return
 	}
@@ -228,8 +425,7 @@ func startPrintFile(apiKey string, cmd bridgeCommand) {
 		return // maybe another Bridge's printer: leave it pending
 	}
 	// One try: this runs on the poll loop, and every retry would hold up
-	// pause and stop for the other printers. An HTTP error is retried by the
-	// next poll.
+	// pause and stop for the other printers. A 4xx is retried by the next poll.
 	err := ackBridgeCommand(apiKey, bridgeCommandResult{CommandID: cmd.ID, Status: "running"})
 	var statusErr *httpStatusError
 	switch {
@@ -237,6 +433,13 @@ func startPrintFile(apiKey string, cmd bridgeCommand) {
 	case errors.As(err, &statusErr) && statusErr.code == http.StatusNotFound:
 		printJobs.markSeen(cmd.ID)
 		log.Printf("[bridge-commands] print_file %s %s: skipped, FoxTrack says another Bridge took it or it expired", cmd.ID, p.Name)
+		return
+	case errors.As(err, &statusErr) && statusErr.code >= 500:
+		// FoxTrack may or may not have applied the ack. Starting a physical
+		// print it may not know about is worse than a failed send the user
+		// can retry, so do not start it: report it failed instead.
+		log.Printf("[bridge-commands] print_file %s %s: the running ack got %v, not starting the print", cmd.ID, p.Name, err)
+		reportAckFailed(apiKey, cmd, p.Name)
 		return
 	case errors.As(err, &statusErr):
 		log.Printf("[bridge-commands] print_file %s %s: could not accept: %v", cmd.ID, p.Name, err)
@@ -253,11 +456,60 @@ func startPrintFile(apiKey string, cmd bridgeCommand) {
 	printJobs.markSeen(cmd.ID)
 	log.Printf("[bridge-commands] print_file %s %s: accepted", cmd.ID, p.Name)
 
-	printJobs.wg.Add(1)
+	printJobs.begin()
 	go func() {
-		defer printJobs.wg.Done()
+		defer printJobs.end()
 		finishPrintFile(apiKey, cmd, p, isBambu, mq)
 	}()
+}
+
+// errBridgeAckFailed is the error FoxTrack sees when Bridge would not start a
+// command because the "running" ack was answered with a server error.
+const errBridgeAckFailed = "bridge_ack_failed"
+
+// reportAckFailed records the command as seen with outcome "failed" and posts
+// a failed result for it off the poll loop, retrying along printAckBackoff
+// (capped at its last step) for the command's lifetime. One poster per id.
+func reportAckFailed(apiKey string, cmd bridgeCommand, printer string) {
+	if !printJobs.claimPost(cmd.ID) {
+		return
+	}
+	printJobs.markFailed(cmd.ID)
+	result := bridgeCommandResult{CommandID: cmd.ID, Status: "failed", ErrorMessage: errBridgeAckFailed}
+	printJobs.begin()
+	go func() {
+		defer printJobs.end()
+		defer printJobs.releasePost(cmd.ID)
+		postResultForLifetime(apiKey, cmd, result, printer)
+	}()
+}
+
+// postResultForLifetime posts result until it lands, FoxTrack answers 404, or
+// the command's lifetime (job timeout plus 3 minutes) is over. It reports
+// whether the result was settled (landed or 404).
+func postResultForLifetime(apiKey string, cmd bridgeCommand, result bridgeCommandResult, printer string) bool {
+	deadline := time.Now().Add(printJobTimeoutFor(cmd.Args) + 3*time.Minute)
+	for attempt := 0; ; attempt++ {
+		err := ackBridgeCommand(apiKey, result)
+		if err == nil {
+			return true
+		}
+		log.Printf("[bridge-commands] %s %s/%s: could not report %s (try %d): %v", cmd.ID, printer, cmd.Command, result.Status, attempt+1, err)
+		var statusErr *httpStatusError
+		if errors.As(err, &statusErr) && statusErr.code == http.StatusNotFound {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		i := attempt
+		if i >= len(printAckBackoff) {
+			i = len(printAckBackoff) - 1
+		}
+		if i >= 0 {
+			time.Sleep(printAckBackoff[i])
+		}
+	}
 }
 
 // finishPrintFile runs the job and reports the result to FoxTrack.
@@ -302,16 +554,19 @@ func finishPrintFile(apiKey string, cmd bridgeCommand, p config.Printer, isBambu
 // until it lands or FoxTrack answers 404 (taken by another Bridge, or
 // expired). The command id is already marked seen, so a lost ack is never
 // delivered again.
-func ackWithRetry(apiKey string, result bridgeCommandResult, logf func(string, ...interface{})) {
+func ackWithRetry(apiKey string, result bridgeCommandResult, logf func(string, ...interface{})) bool {
 	for attempt := 0; ; attempt++ {
 		ackErr := ackBridgeCommand(apiKey, result)
 		if ackErr == nil {
-			return
+			return true
 		}
 		logf("could not report %s to FoxTrack (try %d of %d): %v", result.Status, attempt+1, len(printAckBackoff)+1, ackErr)
 		var statusErr *httpStatusError
-		if attempt >= len(printAckBackoff) || (errors.As(ackErr, &statusErr) && statusErr.code == http.StatusNotFound) {
-			return
+		if errors.As(ackErr, &statusErr) && statusErr.code == http.StatusNotFound {
+			return true // FoxTrack no longer has the command
+		}
+		if attempt >= len(printAckBackoff) {
+			return false
 		}
 		time.Sleep(printAckBackoff[attempt])
 	}

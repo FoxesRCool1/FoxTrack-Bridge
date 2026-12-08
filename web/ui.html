@@ -2007,6 +2007,17 @@ function setFoxTrackStatus(dotCls, textCls, text) {
     t.textContent = text;
 }
 
+// The 5-minute link check. A hidden tab skips it; the visibilitychange handler
+// runs one check when the tab is shown again.
+let foxtrackLastCheckAt = 0;
+function foxtrackLinkTick() {
+    if (document.hidden || !foxtrackLinked()) return;
+    // Fast tab switching must not send a burst of checks.
+    if (Date.now() - foxtrackLastCheckAt < 60000) return;
+    foxtrackLastCheckAt = Date.now();
+    checkFoxTrack();
+}
+
 // Resolves to the check's state ("ok", "bad_token", ...) or null when the
 // check did not run (an older Bridge has no such endpoint; the line stays hidden).
 async function checkFoxTrack() {
@@ -5371,7 +5382,7 @@ async function restoreFromFile(file) {
     loadLogFolder();
     loadVirtualPrinter();
     if (foxtrackLinked()) checkFoxTrack();   // feeds the top-bar FoxTrack chip
-    setInterval(() => { if (foxtrackLinked()) checkFoxTrack(); }, 300000);
+    setInterval(foxtrackLinkTick, 300000);
     await pollStatus();
     setInterval(pollStatus, 5000);
     setInterval(() => { if (!document.hidden) refreshQueue(); }, 30000);
@@ -5390,6 +5401,7 @@ document.addEventListener('visibilitychange', () => {
         pollStatus();
         pollRelayHealth();
         loadCloudStatus();
+        foxtrackLinkTick();
     }
 });
 

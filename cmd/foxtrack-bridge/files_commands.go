@@ -55,6 +55,12 @@ func acceptBridgeCommand(apiKey string, cmd bridgeCommand, printerName string) b
 	case errors.As(err, &statusErr) && statusErr.code < 500:
 		log.Printf("[bridge-commands] %s %s/%s: could not accept: %v", cmd.ID, printerName, cmd.Command, err)
 		return false // not marked seen: the next poll tries again
+	case errors.As(err, &statusErr) && cmd.Command == "print_printer_file":
+		// A 5xx on a command that starts a physical print: do not start it,
+		// the same rule as print_file (see startPrintFile).
+		log.Printf("[bridge-commands] %s %s/%s: the running ack got %v, not starting the print", cmd.ID, printerName, cmd.Command, err)
+		reportAckFailed(apiKey, cmd, printerName)
+		return false
 	default:
 		// No answer at all, or a 5xx (a gateway error can hide an ack that
 		// went through). FoxTrack may have applied the ack, and then never
@@ -68,6 +74,10 @@ func acceptBridgeCommand(apiKey string, cmd bridgeCommand, printerName string) b
 
 // startFilesCommand runs on the poll loop: match, dedupe, ack "running", go.
 func startFilesCommand(apiKey string, cmd bridgeCommand) {
+	if printJobs.hasFailed(cmd.ID) {
+		reportAckFailed(apiKey, cmd, cmd.ExternalID) // refused earlier: same answer, never run
+		return
+	}
 	if printJobs.hasSeen(cmd.ID) {
 		return
 	}
@@ -78,9 +88,9 @@ func startFilesCommand(apiKey string, cmd bridgeCommand) {
 	if !acceptBridgeCommand(apiKey, cmd, p.Name) {
 		return
 	}
-	printJobs.wg.Add(1)
+	printJobs.begin()
 	go func() {
-		defer printJobs.wg.Done()
+		defer printJobs.end()
 		timeout := filesCommandTimeout
 		if cmd.Command == "print_printer_file" {
 			timeout = printPrinterFileTimeout
