@@ -39,20 +39,9 @@ jobs:
       - name: Dashboard tests
         run: node --test web/tests/*.test.mjs
 
-  vet-tray:
-    # The tray builds (no headless tag) are what Windows and macOS users run;
-    # vet them too. Windows cross-vets from Linux; the macOS tray needs cgo and
-    # the macOS SDK, so it vets on a Mac.
-    name: Vet tray build (${{ matrix.goos }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - goos: windows
-            runner: ubuntu-latest
-          - goos: darwin
-            runner: macos-latest
+  vet-tray-windows:
+    name: Vet tray build (windows)
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
@@ -63,5 +52,25 @@ jobs:
 
       - name: Vet
         env:
-          GOOS: ${{ matrix.goos }}
+          GOOS: windows
+        run: go vet ./...
+
+  # Runs only in the public repo (FoxesRCool1/FoxTrack-Bridge), on pushes to main,
+  # on pull requests there and on release tags. macOS minutes are billed at 10x in the private
+  # repo, so the macOS vet job is limited to the public repo where they are free.
+  vet-tray-macos:
+    name: Vet tray build (darwin)
+    runs-on: macos-latest
+    if: github.repository == 'FoxesRCool1/FoxTrack-Bridge'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Vet
+        env:
+          GOOS: darwin
         run: go vet ./...
