@@ -134,7 +134,7 @@ func (r *Recorder) Build(dir string) error {
 		removeSession(dir)
 		return nil
 	}
-	if err := os.MkdirAll(r.dir, 0o755); err != nil {
+	if err := makePrivateDir(r.dir); err != nil {
 		return err
 	}
 	id := videoID(st)
@@ -166,6 +166,7 @@ func (r *Recorder) Build(dir string) error {
 	if err := os.Rename(video+".part", video); err != nil {
 		return err
 	}
+	os.Chmod(video, fileMode) // ffmpeg output follows the umask
 	if fi, err := os.Stat(video); err == nil {
 		m.Size = fi.Size()
 	}
@@ -268,7 +269,7 @@ func buildGIF(dir string, n int, out string) (int, error) {
 	if len(g.Image) == 0 {
 		return 0, errNoFrames
 	}
-	f, err := os.Create(out)
+	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, fileMode)
 	if err != nil {
 		return 0, err
 	}

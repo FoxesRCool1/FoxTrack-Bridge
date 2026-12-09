@@ -650,3 +650,38 @@ func TestFallbackFolderIsReadNeverPruned(t *testing.T) {
 		t.Fatal("old video deleted")
 	}
 }
+
+// Pictures and videos are private to the account running the Bridge.
+func TestFilesArePrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits do not apply on Windows")
+	}
+	r, clock := newTestRecorder(t, func() string { return "" })
+	r.Start(testPrinter, "benchy.gcode", false)
+	capture(t, r, clock, 10, 5*time.Second, func(i int) []byte { return testJPEG(t, 64, 48, i) })
+	check := func() {
+		t.Helper()
+		n := 0
+		filepath.Walk(r.dir, func(p string, fi os.FileInfo, err error) error {
+			if err != nil || p == r.dir {
+				return nil
+			}
+			n++
+			want := os.FileMode(0o600)
+			if fi.IsDir() {
+				want = 0o700
+			}
+			if got := fi.Mode().Perm(); got != want {
+				t.Errorf("%s is %o, want %o", p, got, want)
+			}
+			return nil
+		})
+		if n == 0 {
+			t.Fatal("nothing was written")
+		}
+	}
+	check() // pictures and session.json while recording
+	r.End(testPrinter.ID, "finished")
+	waitBuilt(t, r)
+	check() // video and details after the build
+}

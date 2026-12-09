@@ -231,6 +231,7 @@ func (r *Recorder) resumable(p Printer, file string) *session {
 	if st.Stride < 1 {
 		st.Stride = 1
 	}
+	os.Chmod(dir, dirMode) // tighten a folder made by an older version; errors are fine (Windows)
 	return &session{st: st, dir: dir, made: true, count: count}
 }
 
@@ -321,7 +322,7 @@ func (r *Recorder) add(s *session, jpg []byte) error {
 		return fmt.Errorf("the camera did not return a JPEG picture")
 	}
 	if !s.made {
-		if err := os.MkdirAll(s.dir, 0o755); err != nil {
+		if err := makePrivateDir(s.dir); err != nil {
 			return err
 		}
 		if err := writeState(s.dir, s.st); err != nil {
@@ -489,11 +490,27 @@ func writeState(dir string, st state) error {
 	return writeFileAtomic(filepath.Join(dir, "session.json"), data)
 }
 
+// Camera pictures and videos are private to the account running the Bridge.
+const (
+	dirMode  os.FileMode = 0o700
+	fileMode os.FileMode = 0o600
+)
+
+// makePrivateDir creates dir (and parents) owner-only and tightens an
+// existing one left by an older version. Chmod errors are ignored (Windows).
+func makePrivateDir(dir string) error {
+	if err := os.MkdirAll(dir, dirMode); err != nil {
+		return err
+	}
+	os.Chmod(dir, dirMode)
+	return nil
+}
+
 // writeFileAtomic writes beside the target and renames, so a crash leaves
 // either the old file or the new one, never half of one.
 func writeFileAtomic(path string, data []byte) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	if err := os.WriteFile(tmp, data, fileMode); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {
