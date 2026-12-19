@@ -190,7 +190,7 @@ async function csSummary() {
         cs.currency = d.currency || cs.currency;
         const stat = (v, l) => '<div><span class="cs-v">' + escHtml(v) + '</span><span class="cs-l">' + l + '</span></div>';
         const row = (name, t, first) => '<div class="cs-row"' + (first ? ' style="border-top:0"' : '') + '>'
-            + '<p class="text-sm font-medium truncate">' + escHtml(name) + '</p>'
+            + '<p class="text-sm font-medium wrap-any">' + escHtml(name) + '</p>'
             + '<div class="cs-stats">' + stat(csNum(t.prints), t.prints === 1 ? 'print' : 'prints') + stat(csGrams(t.grams), 'filament')
             + stat(csNum(t.kwh, 2), 'kWh') + stat(csMoney(t.cost), 'cost') + '</div></div>';
         if (!d.printers.length) {

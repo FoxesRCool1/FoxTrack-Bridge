@@ -29,6 +29,8 @@ section is empty and renames it to the new version.
 - Translated more server messages and the Add button.
 - Updated the README and help text to match the screens.
 - Updated the FoxTrack docs to say "Bridge devices" where you link a Bridge.
+- Fixed dashboard layout and keyboard faults: History fits a phone and shows one wide card per printer with its notes edited on a full row, Add printer is wider with focus kept inside it, Escape closes the log and assistant panels, Advanced mode is remembered, and a dead share link shows the "no longer works" page.
+- Added an "All printers" menu and a Commands button, named the printer in the Stop and Remove confirmations, and made small text, status colours and touch targets easier to read and hit.
 
 ## v2.6.6 - 2026-11-24
 

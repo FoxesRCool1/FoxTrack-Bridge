@@ -60,8 +60,8 @@ function mxMount(sec) {
 
     const state = (on) => {
         document.getElementById('mxState').textContent = on
-            ? 'On. The address above answers with metrics.'
-            : 'Off. The address above shows nothing until you turn this on.';
+            ? 'On. The address below answers with metrics.'
+            : 'Off. The address below shows nothing until you turn this on.';
     };
     document.getElementById('mxCopyUrl').addEventListener('click', () => mxCopy(url, document.getElementById('mxUrl'), 'Copied the address.'));
     document.getElementById('mxCopySnip').addEventListener('click', () => mxCopy(mxScrapeConfig(), document.getElementById('mxSnip'), 'Copied the sample.'));

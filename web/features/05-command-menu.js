@@ -135,6 +135,18 @@
         if (!printers.length) return;
         bulkControl('plug_off', idlePlugOn, printers);
     }
+    // The three bulk actions with their counts, for the "All printers" menu on
+    // the Printers page. Same functions, same confirmations as the command menu.
+    window.bridgeBulkActions = function () {
+        const printing = bulkPrinters(s => s.status === 'printing').length;
+        const paused = bulkPrinters(s => s.status === 'paused').length;
+        const plugs = bulkPrinters(idlePlugOn, true).length;
+        return [
+            { label: fill('Pause all printing ({0})', printing), count: printing, run: bulkPauseAll },
+            { label: fill('Resume all paused ({0})', paused), count: paused, run: bulkResumeAll },
+            { label: fill('Turn off idle plugs ({0})', plugs), count: plugs, run: bulkPlugsOff },
+        ];
+    };
     function bulkCommands() {
         const cmds = [];
         const printing = bulkPrinters(s => s.status === 'printing');
@@ -156,7 +168,10 @@
             { group: 'Go to', label: 'History', keys: ['G', 'H'], run: () => showView('history') },
             { group: 'Go to', label: 'Settings', keys: ['G', 'S'], run: () => showView('settings') },
         ];
-        for (const t of SETTINGS_TABS) cmds.push({ group: 'Settings', label: t.label, sub: t.group, run: () => showView('settings').then(() => showSettingsTab(t.id)) });
+        // The same sections, groups and order as the Settings nav (hidden ones stay hidden).
+        for (const g of settingsNavGroups(SETTINGS_TABS, settingsNavOpts())) {
+            for (const t of g.tabs) cmds.push({ group: 'Settings', label: t.label, sub: g.group, run: () => showView('settings').then(() => showSettingsTab(t.id)) });
+        }
         cmds.push(...printerCommands());
         cmds.push(...bulkCommands());
         cmds.push(

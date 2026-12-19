@@ -39,6 +39,7 @@
             --link: #43647f;
             --danger: #94432f;
             --warning: #765426;
+            --done: #43647f;
             --radius: 12px;
             --blur: 0px;
         }
@@ -56,6 +57,7 @@
             --link: #9db3c9;
             --danger: #e08a7b;
             --warning: #d1a25a;
+            --done: #8fc0a8;
             --radius: 12px;
             --blur: 16px;
         }
@@ -73,7 +75,13 @@
         select option { background: var(--surface); color: var(--text); }
         .hidden { display: none !important; }
         /* Heading serif with lining figures so "10 prints" never reads as small caps. */
-        .font-heading { font-variant-numeric: lining-nums; }
+        h1, h2, h3, .eyebrow, .font-heading { font-variant-numeric: lining-nums; }
+        .font-heading.tabular-nums, #printersList .font-heading, #view-history .font-heading { font-variant-numeric: lining-nums tabular-nums; }
+
+        /* A dark filament colour disappears on the dark theme: a light ring keeps its edge. */
+        [data-theme="ink"] .swatch, [data-theme="ink"] .sp-dot { box-shadow: 0 0 0 1px rgb(255 255 255 / 40%); }
+        /* Dialogs take focus themselves (see openModal); no ring on the box. */
+        [role=dialog]:focus { outline: none; }
 
         /* Status dots breathe; opacity is the only thing that animates. */
         .pulse { animation: pulse 2s cubic-bezier(0.4,0,0.6,1) infinite; }
@@ -95,7 +103,7 @@
            view takes the accent (the collapsed-sidebar rule in the web app). */
         .nav-btn { width: 2rem; height: 2rem; border-radius: var(--radius); display: flex; align-items: center; justify-content: center; color: var(--text-2); font-size: 1rem; border: 0; background: transparent; cursor: pointer; }
         .nav-btn.has-label { width: 100%; height: auto; flex-direction: column; gap: .125rem; padding: .375rem 0; }
-        .nav-lab { font-size: .625rem; line-height: 1; }
+        .nav-lab { font-size: .6875rem; line-height: 1; }
         .nav-btn:hover { background: var(--panel); color: var(--text); }
         .nav-btn.active, .nav-btn.log-open { background: var(--panel); color: var(--accent); }
 
@@ -166,6 +174,9 @@
            Status colour comes from the data; the chrome stays quiet. */
         .badge-brand { border-color: color-mix(in srgb, var(--accent) 60%, transparent); color: var(--accent); }
         .badge-warning { border-color: color-mix(in srgb, var(--warning) 60%, transparent); color: var(--warning); }
+        /* Printing is the accent, Finished its own hue (a blue in Paper, a sage in
+           Ink, where the accent and the link blue are too close), Idle is quiet. */
+        .badge-done { border-color: color-mix(in srgb, var(--done) 60%, transparent); color: var(--done); }
         .badge-link { border-color: color-mix(in srgb, var(--link) 60%, transparent); color: var(--link); }
         .badge-danger { border-color: color-mix(in srgb, var(--danger) 60%, transparent); color: var(--danger); }
         .badge-muted { border-color: var(--border); color: var(--text-2); }
@@ -229,8 +240,18 @@
         @media (min-width: 768px) { .set-nav-desktop { display: block; } }
         .eyebrow { font-family: 'Cormorant Garamond', 'Times New Roman', Georgia, serif; font-size: .875rem; text-transform: uppercase; letter-spacing: .35em; color: var(--text-2); }
 
-        #logPanel { transition: transform 250ms cubic-bezier(0.4,0,0.2,1); }
-        #assistantPanel { transition: transform 250ms cubic-bezier(0.4,0,0.2,1); }
+        /* A closed panel is fully hidden after it has slid away, so no sliver of it
+           can show at the screen edge (a rounding gap, a page that does not scroll). */
+        #logPanel { left: 3.5rem; right: 0; transition: transform 250ms cubic-bezier(0.4,0,0.2,1), visibility 0s linear 250ms; }
+        #assistantPanel { transition: transform 250ms cubic-bezier(0.4,0,0.2,1), visibility 0s linear 250ms; }
+        #logPanel.translate-y-full, #assistantPanel.translate-x-full { visibility: hidden; }
+        #logPanel:not(.translate-y-full), #assistantPanel:not(.translate-x-full) { transition-delay: 0s; }
+        /* An open log sheet covers the bottom 40% of the screen: the page gets
+           the same room below its last line, so nothing ends up under it. */
+        body.log-open { padding-bottom: 40vh; }
+        /* Beside the assistant the log sheet stops at its edge; on a phone the
+           assistant is full width, so opening one closes the other. */
+        @media (min-width: 640px) { body.assistant-open #logPanel { right: 26rem; } }
         #logOutput { scroll-behavior: smooth; }
         .log-error { color: var(--danger); }
         .log-warn  { color: var(--warning); }
@@ -259,10 +280,12 @@
         /* Touch: every control answers to at least a 44px square, even when
            the icon is smaller; the layout does not move. */
         @media (pointer: coarse) {
-            .btn-icon, .nav-btn, .btn-xs, .chip, .switch, .set-chip { position: relative; }
-            .btn-icon::after, .nav-btn::after, .btn-xs::after, .chip::after, .switch::after, .set-chip::after {
+            .btn-icon, .nav-btn, .btn-xs, .chip, .switch, .set-chip, .btn-primary, .btn-outline, .btn-ghost, .btn-danger, .set-nav-row, .ft-chip, .tap-32, .tap-44 { position: relative; }
+            .btn-icon::after, .nav-btn::after, .btn-xs::after, .chip::after, .switch::after, .set-chip::after, .btn-primary::after, .btn-outline::after, .btn-ghost::after, .btn-danger::after, .set-nav-row::after, .ft-chip::after, .tap-32::after, .tap-44::after {
                 content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
             }
+            .info-tip::before { inset: -12px; }
+            #settingsNavChips { padding-block: 8px; }
         }
         /* Skeletons: quiet panel blocks that breathe, in place of spinners. */
         .skel { border-radius: 6px; background: var(--panel-2); animation: pulse 1.6s ease-in-out infinite; }
@@ -315,7 +338,7 @@
 <div id="stopConfirmModal" class="fixed inset-0 z-50 hidden overlay-tint backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this)closeStopConfirm()">
     <div class="floating w-full max-w-xs rounded-lg border border-border bg-surface p-6 shadow-xl" role="dialog" aria-modal="true" aria-labelledby="stopConfirmTitle">
         <h3 id="stopConfirmTitle" class="font-heading text-xl font-medium leading-tight">Stop this print?</h3>
-        <p class="mt-2 mb-5 text-sm leading-relaxed text-text-2">The current print will stop and the rest of the print file will be gone for good.</p>
+        <p id="stopConfirmBody" class="mt-2 mb-5 text-sm leading-relaxed text-text-2">The current print will stop and the rest of the print file will be gone for good.</p>
         <div class="flex gap-2 justify-end">
             <button onclick="closeStopConfirm()" class="btn-outline btn-lg">Cancel</button>
             <button onclick="executeStop()" class="btn-danger btn-lg">Stop print</button>
@@ -353,7 +376,7 @@
 
 <!-- Add Printer Modal -->
 <div id="addPrinterModal" class="fixed inset-0 z-50 hidden overlay-tint backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this)closeAddPrinterModal()">
-    <div class="floating w-full max-w-lg rounded-lg border border-border bg-surface p-6 shadow-xl max-h-[90vh] overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="printerModalTitle">
+    <div class="floating w-full md:w-[80vw] md:max-w-[960px] rounded-lg border border-border bg-surface p-6 shadow-xl max-h-[90vh] overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="printerModalTitle">
         <div class="flex items-start justify-between gap-3 mb-1">
             <h3 id="printerModalTitle" class="font-heading text-xl font-medium leading-tight">Add printer</h3>
             <button onclick="closeAddPrinterModal()" class="btn-icon -mr-2 -mt-1" title="Close" aria-label="Close">
@@ -376,17 +399,17 @@
                     <select id="pBrand" onchange="onBrandChange()" class="field" data-i18n-options>
                         <option value="">Select type…</option>
                         <option value="bambu">Bambu Lab, on your network (LAN)</option>
-                        <option value="bambu_cloud">Bambu Lab, through Bambu Cloud (experimental)</option>
+                        <option value="bambu_cloud">Bambu Lab, through Bambu Cloud, experimental</option>
                         <option value="klipper">Klipper / Moonraker</option>
                         <option value="prusalink">Prusa (PrusaLink)</option>
                         <option value="octoprint">OctoPrint</option>
-                        <option value="home_assistant">Home Assistant (read-only)</option>
+                        <option value="home_assistant">Home Assistant, read-only</option>
                     </select>
                     <i class="fas fa-chevron-down"></i>
                 </div>
             </div>
-            <div id="printerFields" class="hidden space-y-3" onkeydown="if(event.key==='Enter'&&event.target.tagName==='INPUT'){event.preventDefault();document.getElementById('connectBtn').click()}">
-                <div id="bambuLanSteps" class="hidden rounded-md border border-border bg-panel text-xs leading-relaxed text-text-2" style="padding:.75rem 1rem">
+            <div id="printerFields" class="hidden grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-3" onkeydown="if(event.key==='Enter'&&event.target.tagName==='INPUT'){event.preventDefault();document.getElementById('connectBtn').click()}">
+                <div id="bambuLanSteps" class="hidden md:col-span-2 rounded-md border border-border bg-panel text-xs leading-relaxed text-text-2" style="padding:.75rem 1rem">
                     <p class="text-sm font-medium text-text">Set up the printer first</p>
                     <ol class="mt-1.5 space-y-1" style="list-style:decimal;padding-left:1.25rem">
                         <li>On the printer, open Settings, Network (WLAN on the P1 and A1) and turn on LAN Only Mode.</li>
@@ -395,7 +418,7 @@
                     </ol>
                     <p class="mt-2">Bambu Handy and cloud printing stop working while LAN Only Mode is on. <button type="button" onclick="useBambuAccountInstead()" class="text-link hover:underline underline-offset-4">Use my Bambu account instead</button></p>
                 </div>
-                <div id="fieldCloudDevices" class="hidden">
+                <div id="fieldCloudDevices" class="hidden md:col-span-2">
                     <div class="flex items-center justify-between mb-1.5">
                         <span class="field-label mb-0">Printer on your Bambu account</span>
                         <button type="button" onclick="loadCloudDevices(true)" class="btn-ghost btn-xs">Refresh</button>
@@ -424,7 +447,7 @@
                     <label for="pOctoPrintUrl" class="field-label">OctoPrint URL</label>
                     <input type="text" id="pOctoPrintUrl" autocomplete="off" class="field" placeholder="http://octopi.local">
                 </div>
-                <div id="fieldHomeAssistant" class="hidden space-y-3">
+                <div id="fieldHomeAssistant" class="hidden md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-3">
                     <div>
                         <label for="pHaUrl" class="field-label">Home Assistant URL</label>
                         <input type="text" id="pHaUrl" autocomplete="off" class="field" placeholder="http://homeassistant.local:8123">
@@ -438,24 +461,24 @@
                         <input type="text" id="pHaState" autocomplete="off" class="field field-mono" placeholder="sensor.prusa_mk4_printer_state">
                     </div>
                     <div>
-                        <label for="pHaProgress" class="field-label">Progress entity <span class="font-normal">(optional)</span></label>
+                        <label for="pHaProgress" class="field-label">Progress entity<span class="font-normal">, optional</span></label>
                         <input type="text" id="pHaProgress" autocomplete="off" class="field field-mono" placeholder="sensor.prusa_mk4_progress">
                     </div>
                     <div>
-                        <label for="pHaNozzle" class="field-label">Nozzle temperature entity <span class="font-normal">(optional)</span></label>
+                        <label for="pHaNozzle" class="field-label">Nozzle temperature entity<span class="font-normal">, optional</span></label>
                         <input type="text" id="pHaNozzle" autocomplete="off" class="field field-mono" placeholder="sensor.prusa_mk4_nozzle_temperature">
                     </div>
                     <div>
-                        <label for="pHaBed" class="field-label">Bed temperature entity <span class="font-normal">(optional)</span></label>
+                        <label for="pHaBed" class="field-label">Bed temperature entity<span class="font-normal">, optional</span></label>
                         <input type="text" id="pHaBed" autocomplete="off" class="field field-mono" placeholder="sensor.prusa_mk4_heatbed_temperature">
                     </div>
                     <div>
-                        <label for="pHaFile" class="field-label">File name entity <span class="font-normal">(optional)</span></label>
+                        <label for="pHaFile" class="field-label">File name entity<span class="font-normal">, optional</span></label>
                         <input type="text" id="pHaFile" autocomplete="off" class="field field-mono" placeholder="sensor.prusa_mk4_filename">
                     </div>
                     <div>
                         <div class="label-row">
-                            <label for="pHaRemaining" class="field-label">Time left entity <span class="font-normal">(optional)</span></label>
+                            <label for="pHaRemaining" class="field-label">Time left entity<span class="font-normal">, optional</span></label>
                             <button type="button" class="info-tip" aria-label="About the time left entity" aria-expanded="false"><i class="fas fa-info"></i></button><span class="tip-text sr-only">Seconds, minutes or hours (read from the entity's unit), or a finish time.</span>
                         </div>
                         <input type="text" id="pHaRemaining" autocomplete="off" class="field field-mono" placeholder="sensor.prusa_mk4_print_finish">
@@ -472,19 +495,19 @@
                     <p class="mt-1.5 text-xs text-text-2">The access code changes each time you turn LAN Only Mode off and on. The IP address is on the same Network screen.</p>
                 </div>
                 <div id="fieldKlipperKey" class="hidden">
-                    <label for="pKlipperKey" id="labelKlipperKey" class="field-label">Moonraker API key <span class="font-normal">(optional)</span></label>
+                    <label for="pKlipperKey" id="labelKlipperKey" class="field-label">Moonraker API key<span class="font-normal">, optional</span></label>
                     <input type="password" id="pKlipperKey" autocomplete="off" class="field field-mono" placeholder="Moonraker API key">
                     <p id="klipperKeyHint" class="hidden mt-1.5 text-xs text-text-2">Leave blank to keep the saved key. A new address needs its key again.</p>
                 </div>
                 <div id="fieldWebcamUrl" class="hidden">
-                    <label for="pWebcamUrl" class="field-label flex items-center gap-1">Webcam URL <span class="font-normal">(optional)</span> <button type="button" class="info-tip" aria-label="About the webcam URL" aria-expanded="false"><i class="fas fa-info"></i></button><span id="webcamHint" class="tip-text sr-only">Leave blank to find it automatically.</span></label>
+                    <label for="pWebcamUrl" class="field-label flex items-center gap-1"><span>Webcam URL<span class="font-normal">, optional</span></span> <button type="button" class="info-tip" aria-label="About the webcam URL" aria-expanded="false"><i class="fas fa-info"></i></button><span id="webcamHint" class="tip-text sr-only">Leave blank to find it automatically.</span></label>
                     <input type="text" id="pWebcamUrl" autocomplete="off" class="field" placeholder="http://192.168.1.120/webcam/?action=stream">
                 </div>
                 <!-- Smart plug: optional for every printer the Bridge controls. -->
-                <div id="fieldPlug" class="hidden border-t border-border pt-3 space-y-3">
-                    <button type="button" id="plugReveal" onclick="revealPlug()" class="btn-ghost -ml-3">Add a smart plug (optional)</button>
+                <div id="fieldPlug" class="hidden md:col-span-2 border-t border-border pt-3 space-y-3">
+                    <button type="button" id="plugReveal" onclick="revealPlug()" class="btn-ghost -ml-3">Add a smart plug, optional</button>
                     <div id="plugHeaderRow" class="hidden flex items-center justify-between gap-3">
-                        <span class="flex items-center gap-1"><span class="field-label mb-0">Smart plug <span class="font-normal">(optional)</span></span>
+                        <span class="flex items-center gap-1"><span class="field-label mb-0">Smart plug<span class="font-normal">, optional</span></span>
                             <button type="button" class="info-tip" aria-label="About smart plugs" aria-expanded="false"><i class="fas fa-info"></i></button><span class="tip-text sr-only">Shelly, Tasmota, TP-Link Kasa and Tapo, Tuya / Smart Life, Meross, Sonoff (DIY mode), ESPHome, myStrom and WiZ, or any plug Home Assistant can switch. Pick the type for setup help. The Bridge talks to the plug over your network, not the maker's cloud. The card shows its watts and a power button, and history records the energy each print used.</span></span>
                         <button type="button" id="plugTestBtn" onclick="testPlug()" class="btn-ghost btn-xs">Check plug</button>
                     </div>
@@ -555,7 +578,7 @@
                     <!-- Meross: optional key, and the MAC for models that encrypt. -->
                     <div id="plugMerossRow" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                            <label for="pPlugMerossKey" class="field-label">Meross key <span class="font-normal">(optional)</span></label>
+                            <label for="pPlugMerossKey" class="field-label">Meross key<span class="font-normal">, optional</span></label>
                             <input type="password" id="pPlugMerossKey" autocomplete="off" spellcheck="false" class="field">
                         </div>
                         <div>
@@ -573,7 +596,7 @@
                             <input type="text" id="pPlugEntity" autocomplete="off" spellcheck="false" class="field">
                         </div>
                         <div>
-                            <label for="pPlugPowerEntity" id="pPlugPowerEntityLabel" class="field-label">Power sensor <span class="font-normal">(optional)</span></label>
+                            <label for="pPlugPowerEntity" id="pPlugPowerEntityLabel" class="field-label">Power sensor<span class="font-normal">, optional</span></label>
                             <input type="text" id="pPlugPowerEntity" autocomplete="off" spellcheck="false" class="field">
                         </div>
                     </div>
@@ -585,15 +608,16 @@
                     <p id="plugTestResult" class="hidden text-xs leading-relaxed" role="status" aria-live="polite"></p>
                     </div>
                 </div>
-                <div class="flex items-center gap-2 pt-1 flex-wrap">
+                <!-- The connection check: what the test found and where to look. -->
+                <div id="checkResult" role="status" aria-live="polite" class="hidden md:col-span-2 rounded-md border px-3 py-2.5 flex items-start gap-2.5"></div>
+                <p id="addPrinterError" class="hidden md:col-span-2 text-xs text-danger"></p>
+                <!-- Stays at the bottom of the window while the form scrolls, so Test and Add are always in reach. -->
+                <div class="md:col-span-2 sticky -bottom-6 z-10 -mx-6 -mb-6 flex flex-wrap items-center gap-2 border-t border-border bg-surface px-6 pb-6 pt-3">
                     <button onclick="testConnection()" id="testBtn" class="btn-outline btn-lg">Test connection</button>
                     <button onclick="addPrinter()" id="connectBtn" class="btn-primary btn-lg">Add printer</button>
                     <button onclick="addPrinter(true)" id="saveAnywayBtn" class="btn-outline btn-lg hidden">Add anyway</button>
                     <button type="button" onclick="removeEditedPrinter()" id="removeThisBtn" class="btn-ghost btn-lg text-danger ml-auto hidden">Remove this printer</button>
                 </div>
-                <!-- The connection check: what the test found and where to look. -->
-                <div id="checkResult" role="status" aria-live="polite" class="hidden rounded-md border px-3 py-2.5 flex items-start gap-2.5"></div>
-                <p id="addPrinterError" class="hidden text-xs text-danger mt-2"></p>
             </div>
         </div>
     </div>
@@ -605,7 +629,9 @@
         <h3 id="startPrintTitle" class="font-heading text-xl font-medium leading-tight">Start a print</h3>
         <p id="startPrintSubtitle" class="mt-1 mb-4 text-sm leading-relaxed text-text-2"></p>
         <label for="startPrintFile" class="field-label flex items-center gap-1">File name on the printer <button type="button" class="info-tip" aria-label="About the file name" aria-expanded="false"><i class="fas fa-info"></i></button><span id="startPrintTip" class="tip-text sr-only">A file already stored on the printer, like benchy.gcode. To send a new file, use Print in FoxTrack.</span></label>
-        <input type="text" id="startPrintFile" autocomplete="off" class="field" placeholder="benchy.gcode" onkeydown="if(event.key==='Enter'){event.preventDefault();submitStartPrint()}">
+        <input type="text" id="startPrintFile" autocomplete="off" class="field" placeholder="benchy.gcode" list="startPrintFileList" oninput="clearStartPrintError()" onkeydown="if(event.key==='Enter'){event.preventDefault();submitStartPrint()}">
+        <datalist id="startPrintFileList"></datalist>
+        <p id="startPrintError" role="alert" class="hidden mt-1.5 text-xs text-danger">Type a file name</p>
         <div class="mt-5 flex gap-2 justify-end">
             <button type="button" onclick="closeStartPrint()" class="btn-outline btn-lg">Cancel</button>
             <button type="button" id="queuePrintBtn" onclick="submitQueuePrint()" class="btn-outline btn-lg">Add to queue</button>
@@ -628,7 +654,7 @@
 
 <!-- Sidebar rail -->
 <aside class="fixed left-0 top-0 h-full w-14 bg-bg border-r border-border flex flex-col items-center pt-3 pb-4 z-30">
-    <a href="/" class="mb-4 flex items-center justify-center w-10 h-10" title="FoxTrack Bridge">
+    <a href="/" class="tap-44 mb-4 flex items-center justify-center w-10 h-10" title="FoxTrack Bridge">
         <img src="/logo-light.png" alt="FoxTrack" class="logo-light w-7 h-7">
         <img src="/logo-dark.png" alt="" class="logo-dark w-7 h-7">
     </a>
@@ -750,10 +776,12 @@
     <p id="cloudNotice" class="hidden px-5 pb-3 text-xs text-warning"></p>
     <!-- No dashboard password: anyone on the network can control the printers. Stays until a password is set. -->
     <div id="noPasswordBanner" class="hidden px-5 pb-3" role="status">
-        <div class="rounded-lg border border-border bg-panel px-4 py-3 flex flex-wrap items-center gap-3">
-            <i class="fas fa-triangle-exclamation text-warning shrink-0"></i>
-            <p class="min-w-0 flex-1 text-sm">Anyone on your network can control your printers. Set a password in Settings, Security and sharing.</p>
-            <button type="button" class="btn-outline shrink-0" onclick="showView('settings', { noTransition: true }); showSettingsTab('security')">Set a password</button>
+        <div class="rounded-lg border border-border bg-panel px-4 py-3 flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div class="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
+                <i class="fas fa-triangle-exclamation text-warning shrink-0"></i>
+                <p class="min-w-0 flex-1 text-sm">Anyone on your network can control your printers.</p>
+            </div>
+            <button type="button" class="btn-outline shrink-0 self-start sm:self-auto" onclick="showView('settings', { noTransition: true }); showSettingsTab('security')">Set a password</button>
         </div>
     </div>
 
@@ -763,11 +791,17 @@
             <h2 class="font-heading text-xl font-medium leading-tight flex items-center gap-2">
                 Printers
             </h2>
-            <div class="flex items-center gap-2">
-                <div id="normalModeButtons" class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+                <div id="normalModeButtons" class="flex flex-wrap items-center gap-2">
                     <button onclick="openAddPrinterModal()" class="btn-primary">
                         <i class="fas fa-plus"></i> Add printer
                     </button>
+                    <!-- The actions that act on every printer at once, which Ctrl+K also lists. -->
+                    <div id="allPrintersWrap" class="relative hidden">
+                        <button type="button" id="allPrintersBtn" class="btn-outline" aria-haspopup="menu" aria-expanded="false" aria-controls="allPrintersMenu" onclick="toggleAllPrintersMenu()">All printers <i class="fas fa-chevron-down text-[11px]"></i></button>
+                        <div id="allPrintersMenu" role="menu" aria-label="All printers" class="hidden floating absolute left-0 sm:left-auto sm:right-0 top-full mt-1 z-20 w-64 max-w-[calc(100vw-5rem)] rounded-lg border border-border bg-surface p-1 shadow-xl"></div>
+                    </div>
+                    <button type="button" id="commandMenuBtn" onclick="openCommandMenu()" class="btn-outline" title="Open the command menu (Ctrl+K)" aria-label="Open the command menu">Commands</button>
                     <button id="removeBtn" onclick="enterRemoveMode()" class="btn-outline">Remove</button>
                 </div>
                 <div id="removeModeButtons" class="hidden flex items-center gap-2">
@@ -783,9 +817,9 @@
 
     <!-- View: History -->
     <div id="view-history" class="hidden px-5 pt-3 pb-5">
-        <div class="flex items-center justify-between gap-3 mb-3 min-h-[2rem]">
-            <h2 class="font-heading text-xl font-medium leading-tight">Print history</h2>
-            <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-3 min-h-[2rem]">
+            <h2 class="font-heading text-xl font-medium leading-tight">History</h2>
+            <div class="flex flex-wrap items-center gap-2">
                 <button onclick="exportHistoryCsv()" class="btn-outline" id="exportCsvBtn" style="display:none">Export CSV</button>
                 <button onclick="recoverOldHistory(this)" class="btn-outline" id="recoverHistoryBtn" title="Add prints from old history files in the data folder">Recover old history</button>
                 <button onclick="refreshGlobalHistory()" class="btn-outline">Refresh</button>
@@ -816,7 +850,7 @@
                         <div class="label-row">
                             <label for="foxtrack2ApiKey" class="field-label">Bridge token</label>
                             <button type="button" class="info-tip" aria-label="Where to get the token" aria-expanded="false"><i class="fas fa-info"></i></button><span class="tip-text sr-only">In FoxTrack, open Settings, Integrations, FoxTrack Bridge, click Generate token and copy it right away (FoxTrack shows it once). Paste it here. <a href="https://github.com/FoxesRCool1/FoxTrack-Bridge/blob/main/docs/foxtrack.md" target="_blank" rel="noopener">Setup guide</a></span>
-                            <a href="https://foxtrack.studio/app/settings?tab=integrations&section=bridge" target="_blank" rel="noopener" class="ml-auto text-xs text-link hover:underline underline-offset-4 flex items-center gap-1 shrink-0">Get a token <i class="fas fa-arrow-up-right-from-square text-[10px]"></i></a>
+                            <a href="https://foxtrack.studio/app/settings?tab=integrations&section=bridge" target="_blank" rel="noopener" class="ml-auto text-xs text-link hover:underline underline-offset-4 flex items-center gap-1 shrink-0">Get a token <i class="fas fa-arrow-up-right-from-square text-[11px]"></i></a>
                         </div>
                         <input type="password" id="foxtrack2ApiKey" autocomplete="off" class="field" placeholder="Loading…" disabled oninput="onTokenInput(event, this, saveApiKeys)">
                         <p id="foxtrackStatus" class="hidden mt-2 text-xs flex items-center gap-1.5" role="status" aria-live="polite">
@@ -838,7 +872,7 @@
                 <!-- Bambu Cloud -->
                 <section id="cloudCard" data-settings-tab="cloud" class="hidden rounded-lg border border-border bg-panel p-6">
                     <div class="flex items-start justify-between gap-3">
-                        <h2 class="font-heading text-xl font-medium leading-tight flex items-center gap-2">Bambu Cloud <span class="font-sans inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[10px] font-normal text-text-2">Experimental</span></h2>
+                        <h2 class="font-heading text-xl font-medium leading-tight flex items-center gap-2">Bambu Cloud <span class="font-sans inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] font-normal text-text-2">Experimental</span></h2>
                         <span id="cloudMqtt" class="hidden text-xs text-text-2 flex items-center gap-1.5 mt-1 shrink-0"><span class="cloud-dot w-1.5 h-1.5 rounded-full bg-text-2"></span><span class="cloud-text">Off</span></span>
                     </div>
                     <p class="mt-1.5 text-sm text-text-2 flex items-center gap-1">Add printers that are not in LAN Only Mode.
@@ -940,7 +974,7 @@
                 <!-- Assistant -->
                 <section id="assistantCard" data-settings-tab="assistant" class="hidden rounded-lg border border-border bg-panel p-6">
                     <div class="flex items-start justify-between gap-3">
-                        <h2 class="font-heading text-xl font-medium leading-tight flex items-center gap-2">Assistant <span class="font-sans inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[10px] font-normal text-text-2">Experimental</span></h2>
+                        <h2 class="font-heading text-xl font-medium leading-tight flex items-center gap-2">Assistant <span class="font-sans inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] font-normal text-text-2">Experimental</span></h2>
                         <button id="aiEnabledToggle" onclick="toggleAIEnabled()" class="switch shrink-0 mt-1" role="switch" aria-checked="false" aria-label="Turn on the assistant">
                             <span class="switch-thumb"></span>
                         </button>
@@ -1064,7 +1098,7 @@
                             <button type="button" class="info-tip" aria-label="About backup and restore" aria-expanded="false"><i class="fas fa-info"></i></button><span class="tip-text sr-only font-sans"><span class="block">A restore keeps the codes and keys of printers still in the list. On a new computer, enter them again. Print history is not in the file: copy history.jsonl and the history-archive files while the Bridge is stopped.</span></span>
                         </h2>
                         <p class="mt-1.5 text-sm text-text-2">Passwords, access codes and keys are not in the file.</p>
-                        <div class="mt-5 flex items-center gap-3">
+                        <div class="mt-5 flex flex-wrap items-center gap-3">
                             <button type="button" onclick="downloadBackup(this)" class="btn-outline">Download backup</button>
                             <button type="button" onclick="pickBackupFile()" class="btn-outline">Restore from file…</button>
                             <input id="restoreFileInput" type="file" accept=".json,application/json" class="hidden" onchange="restoreFromFile(this.files[0])">
@@ -1095,7 +1129,7 @@
 </div>
 
 <!-- Log Panel -->
-<div id="logPanel" class="floating fixed bottom-0 z-30 bg-surface border-t border-border flex flex-col translate-y-full" style="height:40vh;left:3.5rem;right:0" inert>
+<div id="logPanel" class="floating fixed bottom-0 z-30 bg-surface border-t border-border flex flex-col translate-y-full" style="height:40vh" inert>
     <div class="flex items-center justify-between px-4 py-2 border-b border-border shrink-0">
         <span class="text-xs font-medium text-text-2 flex items-center gap-2">
             <i class="fas fa-terminal"></i> Bridge log
@@ -1141,7 +1175,10 @@ let updateInfo = null;
 let currentView = 'printers';
 let removeMode = false;
 let selectedForRemoval = new Set(); // ids
-let advancedMode = false;
+// Advanced mode is a choice about this device's dashboard, so it is kept in the
+// browser and comes back after a reload.
+const ADVANCED_MODE_KEY = 'foxtrack.bridge.advancedMode';
+let advancedMode = (() => { try { return localStorage.getItem(ADVANCED_MODE_KEY) === '1'; } catch (_) { return false; } })();
 let autoUpdateEnabled = false;
 const pendingLightTarget = {}; // id -> expected light_on boolean; cleared when poll confirms state
 const lightSafetyTimers = {}; // id -> timer that gives up waiting for that confirmation
@@ -1531,17 +1568,32 @@ function friendlyError(msg) {
     return m;
 }
 
-// Dialogs. openModal remembers what had focus so hideModal can give it back.
+// Dialogs. openModal remembers what had focus so hideModal can give it back,
+// moves focus into the dialog, and keeps Tab inside it while it is open.
 const _modalOpener = {};
 let _skipPop = 0;
+function modalFocusables(root) {
+    return Array.from(root.querySelectorAll('a[href], button, input, select, textarea, [tabindex]'))
+        .filter(el => !el.disabled && el.tabIndex >= 0 && el.type !== 'hidden' && el.getClientRects().length > 0 && !el.closest('[inert]'));
+}
 function openModal(id) {
     const m = document.getElementById(id);
     if (!m) return;
-    if (m.classList.contains('hidden')) {
+    const wasHidden = m.classList.contains('hidden');
+    if (wasHidden) {
         _modalOpener[id] = document.activeElement;
         try { history.pushState({ ...(history.state || {}), bridgeModal: id }, ''); m._histPushed = true; } catch (_) {}
     }
     m.classList.remove('hidden');
+    // Focus starts on the first field, else the first control. Callers that
+    // want a particular control (the Cancel in a confirm) focus it afterwards.
+    const dlg = m.querySelector('[role=dialog]') || m;
+    if (!dlg.hasAttribute('tabindex')) dlg.tabIndex = -1;
+    if (wasHidden || !m.contains(document.activeElement)) {
+        const items = modalFocusables(dlg);
+        const first = items.find(el => /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) && el.type !== 'checkbox') || items[0] || dlg;
+        try { first.focus({ preventScroll: true }); } catch (_) {}
+    }
 }
 function hideModal(id) {
     const m = document.getElementById(id);
@@ -1582,22 +1634,63 @@ const MODAL_CLOSERS = [
     ['addPrinterModal', () => closeAddPrinterModal()],
     ['updateModal', () => dismissUpdateModal()],
 ];
-function closeTopModal() {
+function topOpenModal() {
     for (const [id, close] of MODAL_CLOSERS) {
         const m = document.getElementById(id);
-        if (m && !m.classList.contains('hidden')) { close(); return true; }
+        if (m && !m.classList.contains('hidden')) return { m, close };
     }
+    return null;
+}
+function closeTopModal() {
+    const top = topOpenModal();
+    if (!top) return false;
+    top.close();
+    return true;
+}
+// Tab walks the open dialog only, round and round; focus that ends up behind it
+// (a click on the page, a script) is pulled back in.
+document.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || e.defaultPrevented) return;
+    const top = topOpenModal();
+    if (!top) return;
+    const dlg = top.m.querySelector('[role=dialog]') || top.m;
+    const items = modalFocusables(dlg);
+    if (!items.length) { e.preventDefault(); dlg.focus(); return; }
+    const first = items[0], last = items[items.length - 1], at = document.activeElement;
+    if (!dlg.contains(at)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+    else if (e.shiftKey && (at === first || at === dlg)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+});
+document.addEventListener('focusin', e => {
+    const top = topOpenModal();
+    if (!top || top.m.contains(e.target) || e.target.closest('#tipPop, #toast, #undoStack')) return;
+    const dlg = top.m.querySelector('[role=dialog]') || top.m;
+    const items = modalFocusables(dlg);
+    (items[0] || dlg).focus({ preventScroll: true });
+});
+// With no dialog open, Escape closes the assistant, then the log.
+function closeTopPanel() {
+    if (closeAllPrintersMenu(true)) return true;
+    if (assistantOpen) { toggleAssistant(); return true; }
+    if (document.body.classList.contains('log-open')) { toggleLogPanel(); return true; }
     return false;
 }
 document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && closeTopModal()) e.preventDefault();
+    if (e.key === 'Escape' && !e.defaultPrevented && (closeTopModal() || closeTopPanel())) e.preventDefault();
 });
 window.addEventListener('popstate', e => {
     if (_skipPop) { _skipPop--; return; }
     const open = MODAL_CLOSERS.map(([id]) => document.getElementById(id)).find(m => m && !m.classList.contains('hidden'));
     if (open) { open._histPushed = false; closeTopModal(); return; }
+    // An address typed or pasted into an open tab has no saved state: the
+    // address itself names the view and the Settings section.
     const st = e.state || {};
-    showView(st.bridgeView || 'printers', { fromHistory: true });
+    const [hashView, hashTab] = location.hash.slice(1).split('/');
+    const view = st.bridgeView || (['history', 'settings'].includes(hashView) ? hashView : 'printers');
+    if (view === 'settings' && hashView === 'settings' && hashTab) { settingsTab = hashTab; settingsTabChosen = true; }
+    // No cross-fade for a typed address: the view must be drawn before the
+    // hashchange that follows looks at which view is on screen.
+    showView(view, { fromHistory: true, noTransition: !e.state });
 });
 
 // Swipe a phone sheet down to close it.
@@ -1643,12 +1736,12 @@ function statusMeta(status, plug) {
     const map = {
         printing:     { label:'Printing',   dot:'bg-brand pulse',   badge:'badge-brand' },
         paused:       { label:'Paused',     dot:'bg-warning pulse', badge:'badge-warning' },
-        finished:     { label:'Finished',   dot:'bg-link',          badge:'badge-link' },
+        finished:     { label:'Finished',   dot:'bg-done',          badge:'badge-done' },
         error:        { label:'Error',      dot:'bg-danger pulse',  badge:'badge-danger' },
         cancelled:    { label:'Canceled',   dot:'bg-text-2',        badge:'badge-muted' },
         disconnected: { label:"Can't reach", dot:'bg-text-2', badge:'badge-muted' },
         connected:    { label:'Connected',  dot:'bg-text-2',        badge:'badge-muted' },
-        idle:         { label:'Idle',       dot:'bg-brand',         badge:'badge-muted' },
+        idle:         { label:'Idle',       dot:'bg-text-2',        badge:'badge-muted' },
         busy:         { label:'Busy',       dot:'bg-text-2',        badge:'badge-muted' },
     };
     if (map[status]) return map[status];
@@ -1810,7 +1903,7 @@ function renderSettingsNav() {
         // A fold stays open when the user left it open or it holds the section on screen.
         const open = foldOpen(x.fold) || x.tabs.some(t => t.id === settingsTab);
         return '<button type="button" onclick="toggleSettingsMore(\'' + x.fold + '\')" aria-expanded="' + open + '" class="eyebrow mb-1 mt-8 flex w-full items-center justify-between px-3 text-left hover:text-text">'
-            + '<span>' + escHtml(x.group) + '</span><i class="fas fa-chevron-' + (open ? 'up' : 'down') + ' text-[10px]" aria-hidden="true"></i></button>'
+            + '<span>' + escHtml(x.group) + '</span><i class="fas fa-chevron-' + (open ? 'up' : 'down') + ' text-[11px]" aria-hidden="true"></i></button>'
             + (open ? rows : '');
     }).join('');
     document.querySelectorAll('[data-set-tab]').forEach(el => {
@@ -1888,15 +1981,69 @@ async function loadBridgeNotices() {
     box.classList.toggle('hidden', list.length === 0);
 }
 
-function toggleAdvancedMode() {
-    advancedMode = !advancedMode;
+function syncAdvancedToggle() {
     const toggle = document.getElementById('advancedToggle');
     if (toggle) toggle.setAttribute('aria-checked', advancedMode); // .switch styles follow aria-checked
+}
+function toggleAdvancedMode() {
+    advancedMode = !advancedMode;
+    try { localStorage.setItem(ADVANCED_MODE_KEY, advancedMode ? '1' : '0'); } catch (_) {}
+    syncAdvancedToggle();
     // Advanced mode adds/removes the Temps, Fan, Speed and G-code buttons. This is a
     // structural change patchCard's field-level updates can't produce, so force a full rebuild.
     forceFullCardRefresh = true;
     renderPrinters();
 }
+
+// ── All printers menu ─────────────────────────────────────────────────────────
+// The actions that act on every printer at once (pause, resume, plugs off).
+// Their logic and confirmations live in the command menu (05-command-menu.js),
+// which also lists them; this is the same set, in sight.
+function allPrintersActions() { return window.bridgeBulkActions ? window.bridgeBulkActions() : []; }
+function allPrintersMenuOpen() { const m = document.getElementById('allPrintersMenu'); return !!m && !m.classList.contains('hidden'); }
+function closeAllPrintersMenu(restoreFocus) {
+    const m = document.getElementById('allPrintersMenu');
+    const b = document.getElementById('allPrintersBtn');
+    if (!m || m.classList.contains('hidden')) return false;
+    m.classList.add('hidden');
+    if (b) { b.setAttribute('aria-expanded', 'false'); if (restoreFocus) b.focus(); }
+    return true;
+}
+function toggleAllPrintersMenu() {
+    const m = document.getElementById('allPrintersMenu');
+    const b = document.getElementById('allPrintersBtn');
+    if (!m) return;
+    if (!m.classList.contains('hidden')) { closeAllPrintersMenu(true); return; }
+    m.replaceChildren(...allPrintersActions().map(a => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.setAttribute('role', 'menuitem');
+        item.className = 'flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-panel disabled:opacity-40 disabled:cursor-default disabled:hover:bg-transparent';
+        item.style.minHeight = '2.75rem';
+        item.textContent = a.label;
+        item.disabled = !a.count;
+        if (!a.count) item.title = 'No printers to act on right now';
+        item.onclick = () => { closeAllPrintersMenu(false); a.run(); };
+        return item;
+    }));
+    m.classList.remove('hidden');
+    b.setAttribute('aria-expanded', 'true');
+    const first = m.querySelector('button:not(:disabled)');
+    if (first) first.focus();
+}
+// Arrow keys move through the open menu; Tab or a click elsewhere closes it.
+document.addEventListener('keydown', e => {
+    if (!allPrintersMenuOpen()) return;
+    const items = Array.from(document.querySelectorAll('#allPrintersMenu button:not(:disabled)'));
+    const at = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (items.length) items[(at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+    } else if (e.key === 'Tab') closeAllPrintersMenu(false);
+});
+document.addEventListener('click', e => {
+    if (allPrintersMenuOpen() && !e.target.closest('#allPrintersWrap')) closeAllPrintersMenu(false);
+});
 
 // True when /api/update/check says this install cannot replace its own binary
 // (Docker, a read-only folder). The switch then shows off and cannot be used,
@@ -1995,7 +2142,7 @@ function setBridgeStatus(online) {
 
 // The server never returns stored secrets, only *_set flags. Show a masked
 // placeholder when a key is saved; leaving the field blank on save keeps it.
-function updateSecretPlaceholder(id, isSet, setText = '••••••••  saved, leave blank to keep', unsetText = 'Paste API key (optional)') {
+function updateSecretPlaceholder(id, isSet, setText = '••••••••  saved, leave blank to keep', unsetText = 'Paste API key, optional') {
     const el = document.getElementById(id);
     if (el) el.placeholder = isSet ? setText : unsetText;
 }
@@ -2234,7 +2381,7 @@ function renderCloudStatus() {
         }
         let detail = m.detail || '';
         if (s.token_expired) detail = 'Your Bambu sign-in has expired. Sign in again in Settings.';
-        else if (m.state === 'off' && n === 0) detail = 'Add a printer with the type "Bambu Lab, through Bambu Cloud (experimental)" to start the connection.';
+        else if (m.state === 'off' && n === 0) detail = 'Add a printer with the type "Bambu Lab, through Bambu Cloud, experimental" to start the connection.';
         const detailEl = document.getElementById('cloudDetail');
         if (detailEl) { detailEl.textContent = detail; detailEl.classList.toggle('hidden', !detail); }
         const retry = document.getElementById('cloudRetryBtn');
@@ -2691,7 +2838,7 @@ const WELCOME_HTML =
     + '<p class="text-sm leading-relaxed text-text-2">Sends your printers\' live status to FoxTrack, so you can see them from anywhere. Needs the FoxTrack Pro or Farm plan.</p>'
     + '<div class="mb-1.5 mt-4 flex items-center justify-between gap-3">'
     + '<span class="flex items-center gap-1"><label for="wFtToken" class="field-label mb-0">Bridge token</label>' + tip('In FoxTrack, open Settings, Integrations, FoxTrack Bridge, click Generate token and copy it right away (FoxTrack shows it once). Paste it here.', 'Where to get the token') + '</span>'
-    + '<a href="' + foxtrackTokenUrl() + '" target="_blank" rel="noopener" class="flex shrink-0 items-center gap-1 text-xs text-link underline-offset-4 hover:underline">Get a token <i class="fas fa-arrow-up-right-from-square text-[10px]"></i></a>'
+    + '<a href="' + foxtrackTokenUrl() + '" target="_blank" rel="noopener" class="flex shrink-0 items-center gap-1 text-xs text-link underline-offset-4 hover:underline">Get a token <i class="fas fa-arrow-up-right-from-square text-[11px]"></i></a>'
     + '</div>'
     + '<div class="flex gap-2">'
     + '<input type="password" id="wFtToken" autocomplete="off" class="field" placeholder="Paste the token (starts with ftb_)" oninput="onTokenInput(event, this, connectFoxTrackFromWelcome)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();connectFoxTrackFromWelcome()}">'
@@ -2956,10 +3103,10 @@ const PLUG_KINDS = {
     tuya: { addr: '192.168.1.80 (port 6668)', tuya: true, help: 'Smart Life and Tuya plugs need their device ID and local key. Get them once: link the Smart Life app to a free Tuya IoT account, then run <code class="code-inline whitespace-nowrap">python -m tinytuya wizard</code>. <a href="https://github.com/FoxesRCool1/FoxTrack-Bridge#getting-a-tuya-local-key" target="_blank" rel="noopener" class="text-link hover:underline underline-offset-4">Steps in the README</a>. Re-pairing the plug in Smart Life changes its key. Leave Protocol on Auto.' },
     meross: { meross: true, help: 'Leave the key blank: most Meross plugs answer without it. Newer models that encrypt their local traffic need the Meross key and the plug\'s MAC address. <a href="https://github.com/FoxesRCool1/FoxTrack-Bridge#getting-a-meross-key" target="_blank" rel="noopener" class="text-link hover:underline underline-offset-4">Steps in the README</a>.' },
     sonoff: { addr: '192.168.1.80 (port 8081)', help: 'Works in Sonoff DIY mode (firmware 3.5 or later), which takes the plug off the eWeLink cloud. Itead\'s DIY instructions for your model show how to turn it on. DIY mode has no power reading; for watts, flash Tasmota or ESPHome, or use Home Assistant.' },
-    esphome: { login: 'Web server username (optional)', entity: ['Switch name (optional)', 'Power sensor name (optional)'], help: 'Needs <code class="code-inline">web_server:</code> in the device YAML (Athom plugs ship with it). The Bridge finds the relay and power sensor itself; name them only if it picks the wrong ones. Fill in the login only if the web server has one.' },
-    mystrom: { token: 'API token (optional)', help: 'If you secured the plug with an API token in the myStrom app, paste it here.' },
+    esphome: { login: 'Web server username, optional', entity: ['Switch name, optional', 'Power sensor name, optional'], help: 'Needs <code class="code-inline">web_server:</code> in the device YAML (Athom plugs ship with it). The Bridge finds the relay and power sensor itself; name them only if it picks the wrong ones. Fill in the login only if the web server has one.' },
+    mystrom: { token: 'API token, optional', help: 'If you secured the plug with an API token in the myStrom app, paste it here.' },
     wiz: { help: 'Turn on "Allow local communication" in the WiZ app settings. Watts show on WiZ plugs with a power meter.' },
-    home_assistant: { addr: 'http://homeassistant.local:8123', addrLabel: 'Home Assistant URL', token: 'Long-lived access token', entity: ['Switch entity', 'Power sensor (optional)'], entityPh: ['switch.printer_plug', 'sensor.printer_plug_power'], help: 'Any plug Home Assistant can switch: Zigbee, Matter, Hue, Meross, Sonoff and more. Make the token in Home Assistant: your profile, Security, Long-lived access tokens, Create token. The entity is the switch\'s entity ID.' },
+    home_assistant: { addr: 'http://homeassistant.local:8123', addrLabel: 'Home Assistant URL', token: 'Long-lived access token', entity: ['Switch entity', 'Power sensor, optional'], entityPh: ['switch.printer_plug', 'sensor.printer_plug_power'], help: 'Any plug Home Assistant can switch: Zigbee, Matter, Hue, Meross, Sonoff and more. Make the token in Home Assistant: your profile, Security, Long-lived access tokens, Create token. The entity is the switch\'s entity ID.' },
 };
 
 function plugFromForm() {
@@ -3368,7 +3515,7 @@ function onBrandChange() {
     document.getElementById('fieldPlug').classList.toggle('hidden', !PLUG_BRANDS.includes(brand));
     // Only Moonraker has webcam paths to guess.
     document.getElementById('webcamHint').classList.toggle('hidden', brand !== 'klipper');
-    document.getElementById('labelKlipperKey').innerHTML = cfg.keyLabel ? escHtml(cfg.keyLabel) : 'Moonraker API key <span class="font-normal">(optional)</span>';
+    document.getElementById('labelKlipperKey').innerHTML = cfg.keyLabel ? escHtml(cfg.keyLabel) : 'Moonraker API key<span class="font-normal">, optional</span>';
     if (cfg.fields.klipperKey) document.getElementById('pKlipperKey').placeholder = cfg.keyPlaceholder || SECRET_PLACEHOLDERS.pKlipperKey;
     const pn = document.getElementById('pName');
     if (pn) pn.placeholder = cfg.fields.moonrakerUrl ? 'e.g. Creality K1' : 'e.g. Studio P1S';
@@ -3402,7 +3549,7 @@ async function loadCloudDevices(refresh) {
                 + '<input type="radio" name="cloudDevice" value="' + enc + '" data-name="' + escHtml(d.name || '') + '"' + (d.added ? ' disabled' : '') + ' onchange="onCloudDeviceChange(this)">'
                 + '<span class="w-1.5 h-1.5 rounded-full shrink-0 ' + (d.online ? 'bg-brand' : 'bg-text-2') + '" title="' + (d.online ? 'Online' : 'Offline') + '"></span>'
                 + '<span class="flex-1 min-w-0"><span class="block truncate">' + escHtml(d.name || d.serial || 'Printer') + '</span><span class="block text-[11px] text-text-2 font-mono truncate">' + escHtml(sub) + '</span></span>'
-                + (d.added ? '<span class="text-[10px] text-text-2 rounded-full border border-border px-2 py-0.5 shrink-0">Added' + (d.added_as ? ' as ' + escHtml(d.added_as) : '') + '</span>' : '')
+                + (d.added ? '<span class="text-[11px] text-text-2 rounded-full border border-border px-2 py-0.5 shrink-0">Added' + (d.added_as ? ' as ' + escHtml(d.added_as) : '') + '</span>' : '')
                 + '</label>';
         }).join('');
     } catch (e) {
@@ -3771,9 +3918,11 @@ async function confirmBulkRemove() {
     const ids = Array.from(selectedForRemoval);
     if (!ids.length) return;
     const many = ids.length !== 1;
+    const names = ids.map(printerNameForId).filter(Boolean);
     const ok = await confirmDialog({
-        title: many ? fill('Remove {0} printers?', ids.length) : 'Remove 1 printer?',
-        body: many ? 'The Bridge stops tracking these printers. You can add them again later.' : 'The Bridge stops tracking this printer. You can add it again later.',
+        title: many ? fill('Remove {0} printers?', ids.length) : (names[0] ? fill('Remove {0}?', names[0]) : 'Remove 1 printer?'),
+        body: many ? (names.length ? fill('The Bridge stops tracking {0}. You can add them again later.', names.join(', ')) : 'The Bridge stops tracking these printers. You can add them again later.')
+            : (names[0] ? fill('The Bridge stops tracking {0}. You can add it again later.', names[0]) : 'The Bridge stops tracking this printer. You can add it again later.'),
         confirmLabel: many ? fill('Remove {0} printers', ids.length) : 'Remove 1 printer',
     });
     if (!ok) return;
@@ -3804,8 +3953,8 @@ async function removeEditedPrinter() {
     if (!id) return;
     const p = configuredPrinters.find(x => x.id === id);
     const ok = await confirmDialog({
-        title: 'Remove 1 printer?',
-        body: 'The Bridge stops tracking this printer. You can add it again later.',
+        title: p && p.name ? fill('Remove {0}?', p.name) : 'Remove 1 printer?',
+        body: p && p.name ? fill('The Bridge stops tracking {0}. You can add it again later.', p.name) : 'The Bridge stops tracking this printer. You can add it again later.',
         confirmLabel: 'Remove 1 printer',
     });
     if (!ok) return;
@@ -3875,6 +4024,16 @@ async function sendControl(id, command, payload) {
 let _pendingStopId = null;
 function confirmStop(id) {
     _pendingStopId = id;
+    // Say which printer and which file, so a stop on the wrong card is caught.
+    const name = printerNameForId(id);
+    const live = liveStatus[id];
+    const file = live && live.file_name ? live.file_name : '';
+    const body = document.getElementById('stopConfirmBody');
+    if (body) {
+        body.textContent = !name ? 'The current print will stop and the rest of the print file will be gone for good.'
+            : file ? fill('{0} will stop printing {1}. The rest of the print file will be gone for good.', name, file)
+            : fill('{0} will stop its print. The rest of the print file will be gone for good.', name);
+    }
     openModal('stopConfirmModal');
 }
 function closeStopConfirm() {
@@ -3901,8 +4060,45 @@ function startPrint(id) {
     const btn = document.getElementById('startPrintBtn');
     btn.disabled = false;
     btn.textContent = 'Start';
+    clearStartPrintError();
     openModal('startPrintModal');
     input.focus();
+    loadStartPrintSuggestions(id);
+}
+function clearStartPrintError() {
+    const err = document.getElementById('startPrintError');
+    if (err) err.classList.add('hidden');
+    const input = document.getElementById('startPrintFile');
+    if (input) input.removeAttribute('aria-invalid');
+}
+// Empty file name: say so next to the field instead of doing nothing.
+function startPrintNeedsFile(file) {
+    if (file) return false;
+    document.getElementById('startPrintError').classList.remove('hidden');
+    const input = document.getElementById('startPrintFile');
+    input.setAttribute('aria-invalid', 'true');
+    input.focus();
+    return true;
+}
+// Recent file names from this printer's history, offered as suggestions. The
+// history list is only loaded once the History view has been opened, so ask
+// for the newest prints when it has not.
+async function loadStartPrintSuggestions(id) {
+    const list = document.getElementById('startPrintFileList');
+    if (!list) return;
+    list.replaceChildren();
+    const name = printerNameForId(id);
+    let records = _historyRecords;
+    if (!records.length) {
+        try { const data = await apiFetch('/api/history?offset=0&limit=200'); records = (data && data.records) || []; } catch (_) { return; }
+    }
+    if (_startPrintId !== id) return; // closed or switched while loading
+    const seen = new Set();
+    const files = [];
+    records.filter(r => r.printer_name === name).sort((a, b) => (b.start_time || 0) - (a.start_time || 0)).forEach(r => {
+        if (r.file_name && !seen.has(r.file_name) && files.length < 8) { seen.add(r.file_name); files.push(r.file_name); }
+    });
+    list.replaceChildren(...files.map(f => { const o = document.createElement('option'); o.value = f; return o; }));
 }
 function closeStartPrint() {
     _startPrintId = null;
@@ -3911,7 +4107,8 @@ function closeStartPrint() {
 async function submitStartPrint() {
     const id = _startPrintId;
     const file = document.getElementById('startPrintFile').value.trim();
-    if (!id || !file) return;
+    if (!id) return;
+    if (startPrintNeedsFile(file)) return;
     const btn = document.getElementById('startPrintBtn');
     if (btn.disabled) return;
     btn.disabled = true;
@@ -3992,7 +4189,8 @@ async function refreshQueue() {
 async function submitQueuePrint() {
     const id = _startPrintId;
     const file = document.getElementById('startPrintFile').value.trim();
-    if (!id || !file) return;
+    if (!id) return;
+    if (startPrintNeedsFile(file)) return;
     const btn = document.getElementById('queuePrintBtn');
     if (btn.disabled) return;
     btn.disabled = true;
@@ -4180,6 +4378,8 @@ function renderPrinters() {
     else if (!removeMode) nm.classList.remove('hidden');
     // Nothing to remove yet (the welcome is showing): leave Add printer alone.
     document.getElementById('removeBtn').classList.toggle('hidden', configuredPrinters.length === 0);
+    document.getElementById('allPrintersWrap').classList.toggle('hidden', configuredPrinters.length === 0);
+    if (configuredPrinters.length === 0) closeAllPrintersMenu(false);
 
     if (!configEverLoaded || configuredPrinters.length === 0) {
         printerCardEls.clear();
@@ -4348,9 +4548,9 @@ function patchCard(entry, printer) {
         hooks.printerModel.classList.toggle('hidden', !modelText);
     }
 
-    if (hooks.statusDot) hooks.statusDot.className = 'status-dot w-1.5 h-1.5 rounded-full ' + meta.dot;
+    if (hooks.statusDot) hooks.statusDot.className = 'status-dot w-2 h-2 rounded-full shrink-0 ' + meta.dot;
     if (hooks.statusLabel) hooks.statusLabel.textContent = meta.label;
-    if (hooks.statusBadge) hooks.statusBadge.className = 'status-badge inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] ' + meta.badge;
+    if (hooks.statusBadge) hooks.statusBadge.className = 'status-badge inline-flex items-center gap-1.5 text-sm ' + meta.badge;
 
     const file = live && live.file_name ? live.file_name : '';
     if (hooks.fileName) {
@@ -4382,15 +4582,16 @@ function patchCard(entry, printer) {
     if (hooks.etaDash) hooks.etaDash.classList.toggle('hidden', showProgress);
 
     const error = live && live.error ? live.error : '';
+    const cardAlarms = live && Array.isArray(live.alarms) ? live.alarms : [];
     if (hooks.errorText) {
         const errLine = errorLineParts(status, error);
         hooks.errorText.textContent = errLine.text;
         hooks.errorText.title = errLine.title;
-        hooks.errorText.classList.toggle('hidden', !error);
+        hooks.errorText.classList.toggle('hidden', !errorLineShown(status, error, cardAlarms));
     }
     if (hooks.alarmList) {
-        const alarms = live && Array.isArray(live.alarms) ? live.alarms : [];
-        const html = alarmsInnerHTML(alarms);
+        const alarms = cardAlarms;
+        const html = alarmsInnerHTML(alarms, !!alarmsExpanded[printer.id], encodePrinterId(printer.id));
         if (hooks.alarmList._html !== html) { hooks.alarmList.innerHTML = html; hooks.alarmList._html = html; }
         hooks.alarmList.classList.toggle('hidden', !alarms.length);
     }
@@ -4534,19 +4735,36 @@ const CONTROL_BLOCKED_TEXT = 'This printer refuses control commands. Turn on LAN
 
 // One line per alarm, worst first, at most three. Bambu HMS codes link to the
 // Bambu wiki page that explains them.
-function alarmsInnerHTML(alarms) {
+// The alarm list already says what the error line says (the same fault, with
+// more detail), so while alarms are shown the plain error line stays out of the
+// way. An offline printer keeps its line: that one is about the connection.
+function errorLineShown(status, error, alarms) {
+    return !!error && !(alarms.length && status !== 'disconnected');
+}
+const alarmsExpanded = {}; // id -> true while that card lists every alarm
+function toggleAlarmsEncoded(enc) {
+    const id = decodePrinterId(enc);
+    alarmsExpanded[id] = !alarmsExpanded[id];
+    renderPrinters();
+}
+function alarmsInnerHTML(alarms, expanded, enc) {
     const rank = { fatal: 0, serious: 1, common: 2, info: 3 };
-    const sorted = alarms.slice().sort((a, b) => (rank[a.severity] ?? 2) - (rank[b.severity] ?? 2)).slice(0, 3);
+    const all = alarms.slice().sort((a, b) => (rank[a.severity] ?? 2) - (rank[b.severity] ?? 2));
+    const sorted = expanded ? all : all.slice(0, 3);
     return sorted.map(a => {
         const serious = a.severity === 'fatal' || a.severity === 'serious';
         const text = a.message ? a.message : (a.source === 'hms' ? 'HMS ' + (a.code || '') : 'Code ' + (a.code || ''));
-        // With Bambu's text as the main line, the code follows it, smaller.
-        const code = a.message && a.code ? ' <span class="font-mono text-[10px] text-text-2">' + escHtml(a.code) + '</span>' : '';
+        // With Bambu's text as the main line, the code follows it, smaller. The
+        // code is shown once: not again when the text already holds it.
+        const code = a.message && a.code && !a.message.includes(a.code) ? ' <span class="font-mono text-[11px] text-text-2">' + escHtml(a.code) + '</span>' : '';
         const link = a.source === 'hms' && a.code
-            ? ' <a href="' + BAMBU_HMS_WIKI + encodeURIComponent(a.code) + '" target="_blank" rel="noopener" class="text-link hover:underline underline-offset-4">What it means</a>'
+            ? ' <a href="' + BAMBU_HMS_WIKI + encodeURIComponent(a.code) + '" target="_blank" rel="noopener" class="tap-44 text-link hover:underline underline-offset-4">What it means</a>'
             : '';
         return '<p class="wrap-any text-[11px] ' + (serious ? 'text-danger' : 'text-text-2') + '" title="' + escHtml(a.code || '') + '"><i class="fas fa-triangle-exclamation mr-1"></i>' + escHtml(text) + code + link + '</p>';
-    }).join('') + (alarms.length > 3 ? '<p class="text-[11px] text-text-2">and ' + (alarms.length - 3) + ' more</p>' : '');
+    }).join('') + (alarms.length > 3
+        ? '<button type="button" class="tap-44 text-[11px] text-link hover:underline underline-offset-4" aria-expanded="' + !!expanded + '" onclick="toggleAlarmsEncoded(\'' + enc + '\')">'
+            + (expanded ? 'Show fewer' : escHtml(fill('and {0} more', alarms.length - 3))) + '</button>'
+        : '');
 }
 
 function plugLineText(plug) {
@@ -4610,13 +4828,13 @@ function amsSlotsInnerHTML(amsSlots, ext, ext2, canEdit, enc, printerName) {
     const dot = (s, extra) => {
         // Filament colour is data, so it is the one inline colour on a card.
         const color = s.color ? '#' + s.color : 'var(--panel-2)';
-        const label = s._ext || (s.material || 'S' + (s.slot + 1));
+        const label = s._ext || s.material || 'Empty';
         const ring = s.active ? ' spool-active' : '';
         const slotName = s._ext ? filamentSlotName(s.slot) : 'Slot ' + (s.slot + 1);
         const title = escHtml(slotName + (s.active ? ' (loaded)' : '') + (s.material ? ' · ' + s.material : ''));
-        const inner = '<div class="w-6 h-6 rounded-full border border-border' + ring + '" style="background:' + escHtml(color) + '"></div>'
-            + '<span class="text-[9px] text-text-2 font-mono">' + escHtml(label.slice(0, 7)) + '</span>';
-        const cls = 'flex flex-col items-center gap-1' + (extra || '');
+        const inner = '<div class="swatch w-6 h-6 rounded-full border border-border' + ring + '" style="background:' + escHtml(color) + '"></div>'
+            + '<span class="text-xs text-text-2 font-mono">' + escHtml(label.slice(0, 7)) + '</span>';
+        const cls = 'tap-44 flex flex-col items-center gap-1' + (extra || '');
         return canEdit
             ? '<button type="button" class="' + cls + ' cursor-pointer" title="' + title + '" aria-label="' + escHtml(fill(s.material ? 'Set filament for {0} on {1}, now {2}' : 'Set filament for {0} on {1}', filamentSlotName(s.slot), printerName, s.material)) + '"'
                 + ' onclick="openFilamentEditorEncoded(\'' + enc + '\',' + Number(s.slot) + ')">' + inner + '</button>'
@@ -4815,14 +5033,14 @@ function cardInnerHTML(printer, live) {
     return '<div class="px-4 py-3.5">'
         + '<div class="flex items-start justify-between gap-2 mb-3">'
         + '<div class="min-w-0">'
-        + '<p class="printer-name font-heading text-lg font-medium leading-tight truncate" data-no-i18n>' + escHtml(printer.name) + '</p>'
+        + '<p class="printer-name font-heading text-lg font-medium leading-tight wrap-any" data-no-i18n>' + escHtml(printer.name) + '</p>'
         + '<p class="printer-model text-[11px] text-text-2 mt-0.5' + (modelText ? '' : ' hidden') + '">' + escHtml(modelText) + '</p>'
         + '</div>'
         + '<div class="flex items-center gap-1.5 shrink-0">'
         + checkbox
         + (removeMode ? '' : '<button onclick="openEditPrinterModalEncoded(\'' + enc + '\')" class="btn-icon edit-btn" title="Edit printer" aria-label="Edit printer"><i class="fas fa-pencil"></i></button>')
-        + '<span class="type-badge inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[10px] text-text-2">' + typeLabel + '</span>'
-        + '<span class="status-badge inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] ' + meta.badge + '"><span class="status-dot w-1.5 h-1.5 rounded-full ' + meta.dot + '"></span><span class="status-label">' + meta.label + '</span></span>'
+        + '<span class="type-badge inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] text-text-2">' + typeLabel + '</span>'
+        + '<span class="status-badge inline-flex items-center gap-1.5 text-sm ' + meta.badge + '"><span class="status-dot w-2 h-2 rounded-full shrink-0 ' + meta.dot + '"></span><span class="status-label">' + meta.label + '</span></span>'
         + '</div>'
         + '</div>'
         + '<p data-no-i18n class="file-name text-[11px] text-text-2 truncate mb-1' + (file ? '' : ' hidden') + '" title="' + escHtml(file) + '">' + escHtml(file) + '</p>'
@@ -4842,8 +5060,8 @@ function cardInnerHTML(printer, live) {
         + '<p class="eta-dash text-sm text-text-2 mt-0.5' + ((status==='printing'||status==='paused') ? ' hidden' : '') + '">-</p>'
         + '</div>'
         + '</div>'
-        + '<p class="error-text wrap-any mt-2 text-[11px] text-danger' + (error ? '' : ' hidden') + '" title="' + escHtml(errorLineParts(status, error).title) + '">' + escHtml(errorLineParts(status, error).text) + '</p>'
-        + '<div class="alarm-list mt-2 space-y-1' + (alarms.length ? '' : ' hidden') + '">' + alarmsInnerHTML(alarms) + '</div>'
+        + '<p class="error-text wrap-any mt-2 text-[11px] text-danger' + (errorLineShown(status, error, alarms) ? '' : ' hidden') + '" title="' + escHtml(errorLineParts(status, error).title) + '">' + escHtml(errorLineParts(status, error).text) + '</p>'
+        + '<div class="alarm-list mt-2 space-y-1' + (alarms.length ? '' : ' hidden') + '">' + alarmsInnerHTML(alarms, !!alarmsExpanded[printer.id], encodePrinterId(printer.id)) + '</div>'
         + (function() {
             const missing = printerMissingSecret(printer);
             return missing
@@ -5581,6 +5799,8 @@ async function restoreFromFile(file) {
         open = !open;
         const panel = document.getElementById('logPanel');
         const btn = document.getElementById('logBtn');
+        document.body.classList.toggle('log-open', open);
+        if (open && assistantOpen && matchMedia('(max-width: 639px)').matches) toggleAssistant(); // no room for both
         if (open) {
             panel.inert = false;
             panel.classList.remove('translate-y-full');
@@ -5605,9 +5825,11 @@ async function restoreFromFile(file) {
                 };
             }
         } else {
+            // Focus inside a panel that is about to go inert would be lost.
+            const hadFocus = panel.contains(document.activeElement);
             panel.inert = true;
             panel.classList.add('translate-y-full');
-            if (btn) btn.classList.remove('log-open');
+            if (btn) { btn.classList.remove('log-open'); if (hadFocus) btn.focus(); }
         }
     };
     function appendLog(text) {
@@ -5848,8 +6070,13 @@ function toggleAssistant() {
     assistantOpen = !assistantOpen;
     const panel = document.getElementById('assistantPanel');
     if (!panel) return;
+    // Beside the log sheet when there is room; on a phone only one at a time.
+    if (assistantOpen && document.body.classList.contains('log-open') && matchMedia('(max-width: 639px)').matches) toggleLogPanel();
+    document.body.classList.toggle('assistant-open', assistantOpen);
+    const hadFocus = !assistantOpen && panel.contains(document.activeElement);
     panel.classList.toggle('translate-x-full', !assistantOpen);
     panel.inert = !assistantOpen;
+    if (hadFocus) { const t = document.getElementById('assistantToggle'); if (t) t.focus(); }
     if (assistantOpen) {
         if (assistantTurns.length === 0) renderAssistantWelcome();
         const input = document.getElementById('assistantInput');
@@ -6025,6 +6252,7 @@ function renderChatMarkdown(text) {
 }
 
 renderSettingsNav();
+syncAdvancedToggle();
 </script>
 <script>
 // Open the view (and Settings section) the address names, once the feature

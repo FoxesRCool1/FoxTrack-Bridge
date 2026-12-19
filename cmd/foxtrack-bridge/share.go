@@ -327,6 +327,14 @@ func shareCameraStill(ctx context.Context, p config.Printer) ([]byte, error) {
 	return jpg, nil
 }
 
+// serveSharePage writes the share page (HTML) with its security headers.
+func serveSharePage(w http.ResponseWriter, code int) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")
+	w.WriteHeader(code)
+	w.Write(web.Share)
+}
+
 // handleSharePage serves /share/{token}, /share/{token}/status and
 // /share/{token}/camera.jpg. These paths are public (no sign-in): the token
 // is the credential.
@@ -344,14 +352,20 @@ func handleSharePage(w http.ResponseWriter, r *http.Request) {
 	tok, sub, _ := strings.Cut(rest, "/")
 	link, p, ok := shareLookup(tok)
 	if !ok {
+		if sub == "" {
+			// The page itself: the same branded page a working link gets, with
+			// the same status code as before. It asks /status, gets a 404 and
+			// says the link no longer works. A link that never existed, one
+			// that was revoked and one whose printer is gone look the same.
+			serveSharePage(w, http.StatusNotFound)
+			return
+		}
 		http.Error(w, "This share link is not valid. It may have been revoked.", http.StatusNotFound)
 		return
 	}
 	switch sub {
 	case "":
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")
-		w.Write(web.Share)
+		serveSharePage(w, http.StatusOK)
 	case "status":
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(shareStatusFor(link, p))

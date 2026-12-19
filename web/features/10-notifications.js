@@ -33,7 +33,7 @@ const NF_FIELDS = {
     ntfy: [
         { k: 'url', label: 'Topic URL', ph: 'https://ntfy.sh/my-private-topic',
           tip: 'Pick a topic name nobody can guess, because anyone who knows it can read it. Subscribe to the same topic in the ntfy app. For your own server, use its address.' },
-        { k: 'token', label: 'Access token (optional)', ph: 'tk_…', secret: 'token_set', optional: true,
+        { k: 'token', label: 'Access token, optional', ph: 'tk_…', secret: 'token_set', optional: true,
           tip: 'Only for a protected topic or a self-hosted server. In the ntfy web app: Account, Access tokens, Create token.' },
     ],
     pushover: [
@@ -317,7 +317,7 @@ function nfEditorHtml(ch) {
     const chosen = new Set(ch.events || []);
     const ft = nfFtEvents();
     let h = '<div class="nf-grid2">';
-    h += '<div class="nf-full"><label for="nf-' + key + '-name" class="field-label">Name (optional)</label>'
+    h += '<div class="nf-full"><label for="nf-' + key + '-name" class="field-label">Name, optional</label>'
         + '<input id="nf-' + key + '-name" data-f="name" class="field" maxlength="60" autocomplete="off" placeholder="' + escHtml(svc.name) + '" value="' + escHtml(ch.name || '') + '"></div>';
     h += fields.map(f => nfFieldHtml(ch, f, key)).join('');
     h += '</div>';

@@ -230,7 +230,7 @@ function tlCard(m) {
         + '<div class="flex items-start justify-between gap-2">'
         + '<div class="min-w-0"><p class="text-sm font-medium truncate" data-no-i18n>' + escHtml(m.printer_name) + '</p>'
         + '<p class="text-xs text-text-2 truncate"' + (m.file ? ' data-no-i18n' : '') + '>' + escHtml(m.file || 'Unnamed print') + '</p></div>'
-        + '<span class="shrink-0 inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[10px] ' + resultClass + '">' + escHtml(resultLabel(m.result)) + '</span></div>'
+        + '<span class="shrink-0 inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] ' + resultClass + '">' + escHtml(resultLabel(m.result)) + '</span></div>'
         + '<p class="mt-1.5 text-xs text-text-2 tl-num">' + escHtml(tlFmtDate(m.end)) + ' · ' + tlFmtLength(m.duration_sec) + ' · ' + tlFmtSize(m.size) + '</p>'
         + '<div class="mt-3 flex items-center gap-2">'
         + '<a class="btn-outline btn-xs tl-btn" href="' + url + '" download="' + escHtml(tlFileName(m)) + '">Download</a>'

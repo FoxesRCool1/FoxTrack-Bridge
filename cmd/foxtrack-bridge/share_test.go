@@ -88,8 +88,14 @@ func TestShareLinks_CreateViewRevoke(t *testing.T) {
 		t.Fatalf("camera not shared: status %d", rec.Code)
 	}
 	for _, bad := range []string{"/share/", "/share/fts_wrong", "/share/" + tok + "x", "/share/" + tok[:len(tok)-1]} {
-		if rec := get(bad); rec.Code != http.StatusNotFound {
+		rec := get(bad)
+		if rec.Code != http.StatusNotFound {
 			t.Fatalf("%s: status %d, want 404", bad, rec.Code)
+		}
+		// The page is the branded share page, the same for every bad link, so
+		// it says nothing about whether the token ever existed.
+		if !strings.Contains(rec.Header().Get("Content-Type"), "text/html") || !strings.Contains(rec.Body.String(), "Read-only view") {
+			t.Fatalf("%s: want the share page, got %q", bad, rec.Body.String())
 		}
 	}
 

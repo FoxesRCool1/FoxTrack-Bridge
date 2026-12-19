@@ -8,7 +8,7 @@ mtStyle.textContent = `
 #settings-maintenance .mt-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding-bottom: .625rem; }
 #settings-maintenance .mt-task { padding: .75rem 0; border-top: 1px solid var(--border); }
 #settings-maintenance .mt-line { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
-#settings-maintenance .mt-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .875rem; font-weight: 500; }
+#settings-maintenance .mt-name { min-width: 0; overflow-wrap: anywhere; font-size: .875rem; font-weight: 500; }
 #settings-maintenance .mt-chip { flex-shrink: 0; font-size: .6875rem; padding: .125rem .5rem; border-radius: 9999px; border: 1px solid var(--border); color: var(--text-2); }
 #settings-maintenance .mt-soon .mt-chip { border-color: color-mix(in srgb, var(--warning) 60%, transparent); color: var(--warning); }
 #settings-maintenance .mt-due .mt-chip { border-color: color-mix(in srgb, var(--danger) 60%, transparent); color: var(--danger); }
@@ -76,7 +76,7 @@ function mtPrinterHtml(p) {
             + '<button type="button" class="btn-outline mt-3" data-mt-act="suggested">Add the suggested tasks</button></div>';
     const adding = mt.open.has(p.id);
     return '<div class="mt-printer" data-printer="' + escHtml(p.id) + '">'
-        + '<div class="mt-head"><div class="min-w-0"><h3 class="text-sm font-medium truncate" data-no-i18n>' + escHtml(p.name) + '</h3></div>'
+        + '<div class="mt-head"><div class="min-w-0"><h3 class="text-sm font-medium wrap-any" data-no-i18n>' + escHtml(p.name) + '</h3></div>'
         + (adding ? '' : '<button type="button" class="btn-outline btn-xs" data-mt-act="add">Add a task</button>') + '</div>'
         + body
         + (adding ? mtFormHtml({ presets: p.presets }) : '')

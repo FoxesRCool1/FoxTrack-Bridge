@@ -46,25 +46,22 @@ function toggleNoteEdit(ev, uid) {
     const rec = historyRecordByUid(uid);
     if (!rec) return;
     const fileCell = row.cells[0];
+    const cols = row.cells.length;
     // Collapse any open editor in another row first.
     const open = document.querySelector('.hist-note-editing');
-    if (open && open !== row) {
-        const cancel = open.querySelector('.hist-note-cancel');
-        if (cancel) cancel.click();
-    }
+    if (open && open !== row && open._closeNote) open._closeNote();
     if (row.classList.contains('hist-note-editing')) {
-        const cancel = row.querySelector('.hist-note-cancel');
-        if (cancel) cancel.click();
+        if (row._closeNote) row._closeNote();
         return;
     }
     row.classList.add('hist-note-editing');
     const ta = document.createElement('textarea');
-    ta.className = 'field w-full text-[11px]';
-    ta.style.minWidth = '14rem'; // the file column is narrow; the cell scrolls sideways if needed
+    ta.className = 'field w-full text-xs py-1.5';
+    ta.style.height = 'auto'; // .field is one line tall; a note can run to a few
     ta.maxLength = 500;
-    ta.rows = 2;
+    ta.rows = 3;
     ta.value = rec.note || '';
-    ta.placeholder = 'Note (optional)';
+    ta.placeholder = 'Note, optional';
     ta.setAttribute('aria-label', 'Edit note');
     const saveBtn = document.createElement('button');
     saveBtn.type = 'button';
@@ -75,15 +72,22 @@ function toggleNoteEdit(ev, uid) {
     cancelBtn.className = 'btn-outline btn-xs hist-note-cancel';
     cancelBtn.textContent = 'Cancel';
     const buttons = document.createElement('div');
-    buttons.className = 'flex items-center gap-1 mt-1';
+    buttons.className = 'flex items-center gap-2 mt-2';
     buttons.append(saveBtn, cancelBtn);
-    const wrap = document.createElement('div');
-    wrap.className = 'mt-1';
-    wrap.append(ta, buttons);
-    fileCell.appendChild(wrap);
+    // The editor is its own full-width row under the print, so it never sits
+    // inside the narrow File column or covers the other columns.
+    const editRow = document.createElement('tr');
+    editRow.className = 'hist-note-row border-t border-border bg-panel';
+    const editCell = document.createElement('td');
+    editCell.colSpan = cols;
+    editCell.className = 'px-4 py-3';
+    editCell.append(ta, buttons);
+    editRow.appendChild(editCell);
+    row.after(editRow);
     ta.focus();
     ta.select();
-    const close = () => { row.classList.remove('hist-note-editing'); wrap.remove(); };
+    const close = () => { row.classList.remove('hist-note-editing'); editRow.remove(); row._closeNote = null; };
+    row._closeNote = close;
     const doSave = async () => {
         saveBtn.disabled = true;
         try {
@@ -114,7 +118,7 @@ function toggleNoteEdit(ev, uid) {
     cancelBtn.addEventListener('click', close);
     ta.addEventListener('keydown', e => {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doSave(); }
-        else if (e.key === 'Escape') { e.preventDefault(); close(); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
     });
 }
 
@@ -124,14 +128,16 @@ function toggleHistoryExpand(encName, btn) {
     const isHidden = dataRows[0].classList.contains('hidden');
     dataRows.forEach(r => r.classList.toggle('hidden', !isHidden));
     if (!isHidden) {
-        // Collapsing: also re-hide any open chart rows for the extra entries
+        // Collapsing: close note editors in the rows being hidden, and re-hide
+        // any open chart rows for the extra entries
+        dataRows.forEach(r => { if (r._closeNote) r._closeNote(); });
         document.querySelectorAll('.hist-chart-extra[data-extra-for="' + encName + '"]').forEach(r => r.classList.add('hidden'));
     }
     if (btn) {
         const count = dataRows.length;
         btn.innerHTML = isHidden
-            ? '<i class="fas fa-chevron-up mr-1 text-[10px]"></i>Show less'
-            : '<i class="fas fa-chevron-down mr-1 text-[10px]"></i>Show ' + count + ' more';
+            ? '<i class="fas fa-chevron-up mr-1 text-[11px]"></i>Show less'
+            : '<i class="fas fa-chevron-down mr-1 text-[11px]"></i>Show ' + count + ' more';
     }
 }
 
@@ -157,22 +163,23 @@ function buildTempChartSVG(samples, totalSec) {
 
     // Axis labels
     const yLabels = [yMin, Math.round((yMin + yMax) / 2), yMax].map(v =>
-        '<text x="' + (padL - 4) + '" y="' + py(v).toFixed(1) + '" text-anchor="end" dominant-baseline="middle" style="fill:var(--text-2)" font-size="8">' + v + '</text>'
+        '<text x="' + (padL - 4) + '" y="' + py(v).toFixed(1) + '" text-anchor="end" dominant-baseline="middle" style="fill:var(--text-2)" font-size="11">' + v + '</text>'
     ).join('');
 
     const durFmt = s => s >= 3600 ? Math.floor(s/3600)+'h'+Math.floor((s%3600)/60)+'m' : Math.floor(s/60)+'m';
-    const xLabels = '<text x="' + padL + '" y="' + (H - 4) + '" style="fill:var(--text-2)" font-size="8">0</text>'
-        + '<text x="' + (padL + innerW) + '" y="' + (H - 4) + '" text-anchor="end" style="fill:var(--text-2)" font-size="8">' + durFmt(xMax) + '</text>';
+    const xLabels = '<text x="' + padL + '" y="' + (H - 4) + '" style="fill:var(--text-2)" font-size="11">0</text>'
+        + '<text x="' + (padL + innerW) + '" y="' + (H - 4) + '" text-anchor="end" style="fill:var(--text-2)" font-size="11">' + durFmt(xMax) + '</text>';
 
     // Legend
-    const legend = '<text x="' + (padL + 4) + '" y="' + (padT + 9) + '" style="fill:var(--accent)" font-size="8">Nozzle</text>'
-        + '<text x="' + (padL + 44) + '" y="' + (padT + 9) + '" style="fill:var(--link)" font-size="8">Bed</text>';
+    const legend = '<text x="' + (padL + 4) + '" y="' + (padT + 9) + '" style="fill:var(--accent)" font-size="11">Nozzle</text>'
+        + '<text x="' + (padL + 56) + '" y="' + (padT + 9) + '" style="fill:var(--link)" font-size="11">Bed</text>';
 
-    return '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:80px" xmlns="http://www.w3.org/2000/svg">'
+    // At least its drawn width, so the 11-unit labels stay readable on a phone (it scrolls there).
+    return '<div style="overflow-x:auto"><svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;min-width:' + W + 'px;height:80px" xmlns="http://www.w3.org/2000/svg">'
         + '<polyline points="' + toPoints(nozzleVals) + '" fill="none" style="stroke:var(--accent)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>'
         + '<polyline points="' + toPoints(bedVals) + '" fill="none" style="stroke:var(--link)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>'
         + yLabels + xLabels + legend
-        + '</svg>';
+        + '</svg></div>';
 }
 
 async function exportHistoryCsv() {
@@ -244,7 +251,7 @@ async function refreshGlobalHistory() {
     if (!content) return;
     // Keep what is on screen while it refreshes; placeholders only the first time.
     if (!content.dataset.loaded) {
-        content.innerHTML = '<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3" aria-hidden="true">'
+        content.innerHTML = '<div class="grid grid-cols-1 gap-3" aria-hidden="true">'
             + [0, 1].map(() => '<div class="rounded-lg border border-border bg-panel p-4"><div class="skel h-4" style="width:50%"></div>'
                 + '<div class="skel mt-4 h-7 w-full"></div><div class="skel mt-3 w-full" style="height:.75rem"></div><div class="skel mt-2 w-full" style="height:.75rem"></div><div class="skel mt-2" style="height:.75rem;width:70%"></div></div>').join('')
             + '</div><p class="sr-only" role="status">Loading the history…</p>';
@@ -347,11 +354,11 @@ function renderGlobalHistory() {
             const hoursTitle = printerTotalHours !== null ? 'Lifetime total from printer' : 'Tracked by the Bridge';
             const priced = recs.filter(r => r._cost && (r._cost.filament_known || r._cost.energy_known));
             const pCost = priced.reduce((s, r) => s + r._cost.total, 0);
-            const stat = (label, value, title) => '<div class="px-3 py-2 text-center"><p class="text-[10px] text-text-2">' + label + '</p><p class="font-heading text-lg leading-tight tabular-nums mt-0.5"' + (title ? ' title="' + escHtml(title) + '"' : '') + '>' + value + '</p></div>';
+            const stat = (label, value, title) => '<div class="px-3 py-2 text-center"><p class="text-[11px] text-text-2">' + label + '</p><p class="font-heading text-lg leading-tight tabular-nums mt-0.5"' + (title ? ' title="' + escHtml(title) + '"' : '') + '>' + value + '</p></div>';
             const statsStrip = '<div class="grid divide-x divide-border border-b border-border" style="grid-template-columns:repeat(' + (priced.length ? 4 : 3) + ',minmax(0,1fr))">'
                 + stat('Prints', recs.length)
                 + stat('Success', pRate)
-                + stat('Hours', pHours + (printerTotalHours !== null ? ' <span class="text-text-2 text-[10px]">(lifetime)</span>' : ''), hoursTitle)
+                + stat('Hours', pHours + (printerTotalHours !== null ? ' <span class="text-text-2 text-[11px]">(lifetime)</span>' : ''), hoursTitle)
                 + (priced.length ? stat('Cost', escHtml(fmtMoney(pCost)), 'Filament and electricity, from the prices in Settings, Costs') : '')
                 + '</div>';
 
@@ -367,9 +374,9 @@ function renderGlobalHistory() {
                 const isExtra = i >= 5;
                 const TEMP_CHART_LABEL = 'Temperature chart';
                 const tempsBtn = hasSamples
-                    ? '<button onclick="toggleTempChart(\'' + uid + '\')" class="inline-flex items-center gap-1 rounded-full border border-border text-text-2 hover:text-text hover:bg-panel tap-32 justify-center text-[11px]" title="' + TEMP_CHART_LABEL + '" aria-label="' + TEMP_CHART_LABEL + '"><i class="fas fa-chart-line"></i></button>'
+                    ? '<button onclick="toggleTempChart(\'' + uid + '\')" class="inline-flex items-center gap-1 rounded-full border border-border text-text-2 hover:text-text hover:bg-panel tap-32 tap-44 justify-center text-[11px]" title="' + TEMP_CHART_LABEL + '" aria-label="' + TEMP_CHART_LABEL + '"><i class="fas fa-chart-line"></i></button>'
                     : '';
-                const noteBtn = '<button onclick="toggleNoteEdit(event, \'' + uid + '\')" class="inline-flex items-center gap-1 rounded-full border border-border text-text-2 hover:text-text hover:bg-panel tap-32 justify-center text-[11px]" title="Edit note" aria-label="Edit note"><i class="fas fa-pencil"></i></button>';
+                const noteBtn = '<button onclick="toggleNoteEdit(event, \'' + uid + '\')" class="inline-flex items-center gap-1 rounded-full border border-border text-text-2 hover:text-text hover:bg-panel tap-32 tap-44 justify-center text-[11px]" title="Edit note" aria-label="Edit note"><i class="fas fa-pencil"></i></button>';
                 const dataRowClass = 'border-t border-border hover:bg-panel' + (isExtra ? ' hist-data-extra hidden' : '');
                 const chartRowClass = 'hidden border-t border-border bg-panel' + (isExtra ? ' hist-chart-extra' : '');
                 const extraAttr = isExtra ? ' data-extra-for="' + enc + '"' : '';
@@ -393,18 +400,18 @@ function renderGlobalHistory() {
             const moreRow = recs.length > 5
                 ? '<tr><td colspan="6" class="px-4 py-2.5 border-t border-border text-center">'
                   + '<button onclick="toggleHistoryExpand(\'' + enc + '\', this)" class="text-[11px] text-text-2 hover:text-text transition-colors py-0.5">'
-                  + '<i class="fas fa-chevron-down mr-1 text-[10px]"></i>Show ' + (recs.length - 5) + ' more'
+                  + '<i class="fas fa-chevron-down mr-1 text-[11px]"></i>Show ' + (recs.length - 5) + ' more'
                   + '</button></td></tr>'
                 : '';
 
             return '<div class="rounded-lg border border-border bg-panel overflow-hidden">'
                 + '<div class="px-4 py-3 border-b border-border flex items-center justify-between">'
                 + '<p class="font-heading text-lg font-medium leading-tight" data-no-i18n>' + escHtml(name) + '</p>'
-                + '<span class="text-[10px] text-text-2 rounded-full border border-border px-2 py-0.5">' + recs.length + ' print' + (recs.length!==1?'s':'') + '</span>'
+                + '<span class="text-[11px] text-text-2 rounded-full border border-border px-2 py-0.5">' + recs.length + ' print' + (recs.length!==1?'s':'') + '</span>'
                 + '</div>'
                 + statsStrip
                 + '<div class="max-h-96 overflow-y-auto"><table class="w-full text-xs">'
-                + '<thead><tr class="text-text-2 text-[10px]">'
+                + '<thead><tr class="text-text-2 text-[11px]">'
                 + '<th class="pl-4 pr-3 py-2 font-medium text-left">File</th>'
                 + '<th class="pr-3 py-2 font-medium text-left">Result</th>'
                 + '<th class="pr-3 py-2 font-medium text-left">Duration</th>'
@@ -419,6 +426,6 @@ function renderGlobalHistory() {
             ? '<div class="mt-3 text-center"><button onclick="loadMoreHistory(this)" class="btn-outline">Load more</button>'
               + '<p class="text-[11px] text-text-2 mt-1">Showing ' + records.length + ' of ' + _historyTotal + ' prints.</p></div>'
             : '';
-        content.innerHTML = pendingBanner + '<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">' + cards + '</div>' + moreBtn;
+        content.innerHTML = pendingBanner + '<div class="grid grid-cols-1 gap-3">' + cards + '</div>' + moreBtn;
     }
 }

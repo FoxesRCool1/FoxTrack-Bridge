@@ -112,27 +112,38 @@
                         </div>`).join('') : '<p class="text-xs text-text-2">No share links yet.</p>'}
                 </div>
                 <div id="secNewShare" class="hidden mt-3"></div>
-                <form id="secShareForm" class="mt-4 space-y-4" novalidate>
-                    <div class="flex flex-wrap items-center gap-2">
-                        <div class="select-wrap">
-                            <label for="secSharePrinter" class="sr-only">Printer</label>
-                            <select id="secSharePrinter" class="field" data-no-i18n>
-                                ${printers.length ? printers.map(p => `<option value="${escHtml(p.id)}" data-no-i18n>${escHtml(p.name)}</option>`).join('') : '<option value="" data-no-i18n>No printers</option>'}
-                            </select><i class="fas fa-chevron-down"></i>
+                <form id="secShareForm" class="mt-4" novalidate>
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                            <label for="secSharePrinter" class="field-label">Printer</label>
+                            <div class="select-wrap">
+                                <select id="secSharePrinter" class="field" data-no-i18n>
+                                    ${printers.length ? printers.map(p => `<option value="${escHtml(p.id)}" data-no-i18n>${escHtml(p.name)}</option>`).join('') : '<option value="" data-no-i18n>No printers</option>'}
+                                </select><i class="fas fa-chevron-down"></i>
+                            </div>
                         </div>
-                        <label for="secShareName" class="sr-only">Name</label>
-                        <input id="secShareName" class="field" placeholder="e.g. Living room" maxlength="60">
-                        <label class="inline-flex items-center gap-2 cursor-pointer tap-32"><input type="checkbox" id="secShareCamera" class="w-4 h-4 rounded"> Show the camera</label>
-                        <div class="select-wrap">
-                            <label for="secShareDays" class="sr-only">How long the link works</label>
-                            <select id="secShareDays" class="field">
-                                <option value="7">Works for 7 days</option>
-                                <option value="30">Works for 30 days</option>
-                                <option value="90">Works for 90 days</option>
-                                <option value="0">Never expires</option>
-                            </select><i class="fas fa-chevron-down"></i>
+                        <div>
+                            <label for="secShareName" class="field-label">Name</label>
+                            <input id="secShareName" class="field" placeholder="e.g. Living room" maxlength="60">
                         </div>
-                        <button type="submit" class="btn-outline btn-lg shrink-0">Create link</button>
+                        <div>
+                            <label for="secShareDays" class="field-label">How long the link works</label>
+                            <div class="select-wrap">
+                                <select id="secShareDays" class="field">
+                                    <option value="7">Works for 7 days</option>
+                                    <option value="30">Works for 30 days</option>
+                                    <option value="90">Works for 90 days</option>
+                                    <option value="0">Never expires</option>
+                                </select><i class="fas fa-chevron-down"></i>
+                            </div>
+                        </div>
+                        <div class="flex items-end">
+                            <label class="inline-flex items-center gap-2 cursor-pointer tap-32 min-h-[2.25rem]"><input type="checkbox" id="secShareCamera" class="w-4 h-4 rounded"> Show the camera</label>
+                        </div>
+                    </div>
+                    <div class="mt-3 flex flex-wrap items-center gap-3">
+                        <button type="submit" class="btn-outline btn-lg shrink-0" ${printers.length ? '' : 'disabled'}>Create link</button>
+                        ${printers.length ? '' : '<span class="text-xs text-text-2">Add a printer first.</span>'}
                     </div>
                 </form>
             </div>

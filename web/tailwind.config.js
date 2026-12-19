@@ -18,6 +18,7 @@ module.exports = {
         brand: 'var(--accent)',
         'brand-2': 'var(--accent-2)',
         link: 'var(--link)',
+        done: 'var(--done)',
         danger: 'var(--danger)',
         warning: 'var(--warning)',
       },
