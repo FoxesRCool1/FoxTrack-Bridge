@@ -8,6 +8,8 @@ section is empty and renames it to the new version.
 
 ## Unreleased
 
+## v2.6.7 - 2026-12-21
+
 **Settings and security**
 
 - Made the sign-in lockout count each visitor behind a local reverse proxy.
