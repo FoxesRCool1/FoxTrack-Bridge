@@ -1,0 +1,38 @@
+name: Beta build
+
+# Trial build on the PUBLIC repo only (free runners there). Same matrix as a
+# release (build.yml), kept as Actions artifacts for 14 days. It creates no
+# release and no tag, so no install can be offered it. A binary built here does
+# check for updates: it takes the real v2.6.7 once that is released.
+# To build again: raise BUILD below (or run it by hand once it is on main).
+
+on:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/beta-build.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve version
+    if: github.repository == 'FoxesRCool1/FoxTrack-Bridge'
+    runs-on: ubuntu-latest
+    env:
+      NEXT: '2.6.7'
+      BUILD: '1'
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        run: echo "version=${NEXT}-dev.beta${BUILD}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build
+    needs: resolve
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.resolve.outputs.version }}
+      retention-days: 14
