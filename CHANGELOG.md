@@ -28,6 +28,7 @@ section is empty and renames it to the new version.
 - Restarted the Linux service when the installer upgrades it.
 - Translated more server messages and the Add button.
 - Updated the README and help text to match the screens.
+- Told Bambu Cloud printers' cards why they are offline (sign-in expired, no account linked, Bambu Cloud refusing, connection lost), logged an expired sign-in once, and explained in the Edit printer window where cloud printers are checked.
 - Updated the FoxTrack docs to say "Bridge devices" where you link a Bridge.
 - Fixed dashboard layout and keyboard faults: History fits a phone and shows one wide card per printer with its notes edited on a full row, Add printer is wider with focus kept inside it, Escape closes the log and assistant panels, Advanced mode is remembered, and a dead share link shows the "no longer works" page.
 - Added an "All printers" menu and a Commands button, named the printer in the Stop and Remove confirmations, and made small text, status colours and touch targets easier to read and hit.

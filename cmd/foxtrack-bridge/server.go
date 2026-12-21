@@ -141,7 +141,10 @@ func StartServer(port int, onListening func()) error {
 	// Recorded so the assistant's get_bridge_info tool can report it.
 	serverPort = port
 
-	mqttpkg.OnCloudAuthFailed = expireCloudToken
+	mqttpkg.OnCloudAuthFailed = func() {
+		cloudSignInLog.seen() // the connection loop just logged the rejection
+		expireCloudToken()
+	}
 	wirePlugs()
 	startPlugRelay()
 	connectPrinters(nil, cfg)

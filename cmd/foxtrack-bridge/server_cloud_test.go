@@ -3,13 +3,17 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"foxtrack-bridge/config"
+	mqttpkg "foxtrack-bridge/mqtt"
 )
 
 func linkedCloud() *config.BambuCloud {
@@ -154,5 +158,75 @@ func TestCloudSessionFromConfig(t *testing.T) {
 	sess := cloudSessionFromConfig(&config.Config{BambuCloud: linkedCloud()})
 	if sess == nil || sess.Broker != "ssl://us.mqtt.bambulab.com:8883" || sess.Username != "u_1" || sess.Token != "super-secret-token" {
 		t.Errorf("session = %+v", sess)
+	}
+}
+
+// captureLog returns what the log gets while the test runs.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	return &buf
+}
+
+func TestCloudSessionFromConfig_ExpiredSignInIsLoggedOnce(t *testing.T) {
+	cloudSignInLog.reset()
+	t.Cleanup(cloudSignInLog.reset)
+	buf := captureLog(t)
+	expired := linkedCloud()
+	expired.ExpiresAt = 1
+	cfg := &config.Config{BambuCloud: expired}
+	for i := 0; i < 3; i++ { // every config save syncs the cloud again
+		if cloudSessionFromConfig(cfg) != nil {
+			t.Fatal("an expired token must never be used to connect")
+		}
+	}
+	out := buf.String()
+	if n := strings.Count(out, "[bambu-cloud]"); n != 1 {
+		t.Fatalf("want exactly one log line, got %d:\n%s", n, out)
+	}
+	if !strings.Contains(out, "expired") || !strings.Contains(out, "Settings, Bambu Cloud") {
+		t.Errorf("log line should say it expired and where to sign in again: %s", out)
+	}
+	if strings.Contains(out, "super-secret-token") || strings.Contains(out, "u_1") {
+		t.Errorf("log line leaks the token or account id: %s", out)
+	}
+
+	// A working sign-in re-arms the line for the next expiry.
+	if cloudSessionFromConfig(&config.Config{BambuCloud: linkedCloud()}) == nil {
+		t.Fatal("a valid token should give a session")
+	}
+	buf.Reset()
+	cloudSessionFromConfig(cfg)
+	if strings.Count(buf.String(), "[bambu-cloud]") != 1 {
+		t.Errorf("a later expiry should be logged again: %q", buf.String())
+	}
+}
+
+// The connection loop logs a rejected sign-in itself; the follow-up that marks
+// the token expired must not add a second line.
+func TestCloudSignInRejected_OneLine(t *testing.T) {
+	cloudSignInLog.reset()
+	t.Cleanup(cloudSignInLog.reset)
+	buf := captureLog(t)
+	cloudSignInLog.seen() // what OnCloudAuthFailed does after the loop's own line
+	expired := linkedCloud()
+	expired.ExpiresAt = 1
+	cloudSessionFromConfig(&config.Config{BambuCloud: expired})
+	if buf.Len() != 0 {
+		t.Errorf("no second line expected, got %q", buf.String())
+	}
+}
+
+// Unlinked and dead sign-ins are not the same card text.
+func TestCloudNoSessionProblem(t *testing.T) {
+	expired := linkedCloud()
+	expired.ExpiresAt = 1
+	if got := cloudNoSessionProblem(&config.Config{BambuCloud: expired}); got != mqttpkg.CloudProblemSignIn {
+		t.Errorf("expired: got %q", got)
+	}
+	if got := cloudNoSessionProblem(&config.Config{}); got != mqttpkg.CloudProblemNotLinked {
+		t.Errorf("unlinked: got %q", got)
 	}
 }

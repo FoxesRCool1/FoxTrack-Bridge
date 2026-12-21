@@ -1328,5 +1328,11 @@
  "On. The address below answers with metrics.": "An. Die Adresse unten antwortet mit Messwerten.",
  "Off. The address below shows nothing until you turn this on.": "Aus. Die Adresse unten zeigt nichts, bis du das einschaltest.",
  "Empty": "Leer",
- "Add a printer first.": "Füge zuerst einen Drucker hinzu."
+ "Add a printer first.": "Füge zuerst einen Drucker hinzu.",
+ "Bambu Cloud printers connect through your Bambu account, so they are checked in Settings, Bambu Cloud.": "Bambu-Cloud-Drucker verbinden sich über dein Bambu-Konto und werden deshalb unter Einstellungen, Bambu Cloud geprüft.",
+ "Your Bambu sign-in has expired or was rejected. Sign in again in Settings, Bambu Cloud.": "Deine Bambu-Anmeldung ist abgelaufen oder wurde abgelehnt. Melde dich unter Einstellungen, Bambu Cloud erneut an.",
+ "No Bambu account is linked. Sign in in Settings, Bambu Cloud.": "Es ist kein Bambu-Konto verbunden. Melde dich unter Einstellungen, Bambu Cloud an.",
+ "Bambu Cloud keeps refusing or dropping the connection, so Bridge is waiting and will try again by itself. Restarting Bridge does not help.": "Bambu Cloud lehnt die Verbindung immer wieder ab oder trennt sie, deshalb wartet die Bridge und versucht es von selbst erneut. Ein Neustart der Bridge hilft nicht.",
+ "Bridge lost its connection to Bambu Cloud and is reconnecting.": "Die Bridge hat die Verbindung zu Bambu Cloud verloren und verbindet sich neu.",
+ "Bambu Cloud did not answer for this printer. Bridge tries again every few minutes.": "Bambu Cloud hat für diesen Drucker nicht geantwortet. Die Bridge versucht es alle paar Minuten erneut."
 }

@@ -1328,5 +1328,11 @@
  "On. The address below answers with metrics.": "Aan. Het adres hieronder antwoordt met meetwaarden.",
  "Off. The address below shows nothing until you turn this on.": "Uit. Het adres hieronder toont niets tot je dit aanzet.",
  "Empty": "Leeg",
- "Add a printer first.": "Voeg eerst een printer toe."
+ "Add a printer first.": "Voeg eerst een printer toe.",
+ "Bambu Cloud printers connect through your Bambu account, so they are checked in Settings, Bambu Cloud.": "Bambu Cloud-printers verbinden via je Bambu-account en worden daarom gecontroleerd in Instellingen, Bambu Cloud.",
+ "Your Bambu sign-in has expired or was rejected. Sign in again in Settings, Bambu Cloud.": "Je Bambu-aanmelding is verlopen of geweigerd. Meld je opnieuw aan in Instellingen, Bambu Cloud.",
+ "No Bambu account is linked. Sign in in Settings, Bambu Cloud.": "Er is geen Bambu-account gekoppeld. Meld je aan in Instellingen, Bambu Cloud.",
+ "Bambu Cloud keeps refusing or dropping the connection, so Bridge is waiting and will try again by itself. Restarting Bridge does not help.": "Bambu Cloud weigert of verbreekt de verbinding steeds, dus Bridge wacht en probeert het vanzelf opnieuw. Bridge herstarten helpt niet.",
+ "Bridge lost its connection to Bambu Cloud and is reconnecting.": "Bridge heeft de verbinding met Bambu Cloud verloren en maakt opnieuw verbinding.",
+ "Bambu Cloud did not answer for this printer. Bridge tries again every few minutes.": "Bambu Cloud gaf geen antwoord voor deze printer. Bridge probeert het om de paar minuten opnieuw."
 }

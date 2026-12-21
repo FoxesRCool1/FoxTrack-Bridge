@@ -144,6 +144,7 @@ type cloudRunner struct {
 	subFailed   map[string]time.Time // serial → last failed subscribe on this connection
 	offlineGen  map[string]uint64    // serial → the live offline report chain (armOfflineLocked)
 	lastRetry   time.Time
+	problem     string // why every cloud printer is disconnected now; "" while the connection is up or being made
 }
 
 func newCloudRunner(sess CloudSession, printers []Printer, onIP func(serial, ip string)) *cloudRunner {
@@ -172,7 +173,10 @@ func newCloudRunner(sess CloudSession, printers []Printer, onIP func(serial, ip 
 // session or an empty printer list stops the connection. A changed session
 // restarts it. A changed printer list only adjusts subscriptions on the live
 // connection, so adding or renaming a printer never churns the connection.
-func SetCloudPrinters(sess *CloudSession, printers []Printer, onIP func(serial, ip string)) {
+//
+// noSession says why sess is nil (CloudProblemNotLinked or CloudProblemSignIn);
+// the cloud printers' cards show it. It is ignored when sess is set.
+func SetCloudPrinters(sess *CloudSession, printers []Printer, onIP func(serial, ip string), noSession string) {
 	cloudMu.Lock()
 	defer cloudMu.Unlock()
 
@@ -188,7 +192,7 @@ func SetCloudPrinters(sess *CloudSession, printers []Printer, onIP func(serial, 
 			log.Printf("[bambu-cloud] connection stopped")
 		}
 		for _, p := range printers {
-			markDisconnected(p.Name)
+			markDisconnectedWhy(p.Name, noSessionProblem(noSession))
 		}
 		return
 	}
@@ -269,7 +273,14 @@ func RetryCloudNow() error {
 }
 
 func markDisconnected(name string) {
-	UpdatePrinterState(name, TelemetryData{Status: "disconnected", PrinterID: name, Timestamp: time.Now().Unix()})
+	markDisconnectedWhy(name, "")
+}
+
+// markDisconnectedWhy marks a cloud printer disconnected and says why on its
+// card (the Error line). The reason is a plain sentence: never a token, an
+// account id or the raw error, which are in the log.
+func markDisconnectedWhy(name, problem string) {
+	UpdatePrinterState(name, TelemetryData{Status: "disconnected", PrinterID: name, Timestamp: time.Now().Unix(), Error: problem})
 }
 
 func markConnected(name string) {
@@ -360,6 +371,9 @@ func (r *cloudRunner) setPrinters(printers []Printer, onIP func(serial, ip strin
 			continue
 		}
 		revivePrinter(np.Name) // added, or renamed to a name removed earlier
+		if client == nil && r.problem != "" {
+			markDisconnectedWhy(np.Name, r.problem) // added during an outage: its card says why too
+		}
 		if client != nil {
 			if !had {
 				r.subscribeLocked(client, serial, np.Name)
@@ -425,7 +439,7 @@ func (r *cloudRunner) awaitSubscribe(client mqtt.Client, tok mqtt.Token, serial 
 	}
 	if err != nil {
 		r.subFailed[serial] = time.Now()
-		markDisconnected(p.Name)
+		markDisconnectedWhy(p.Name, CloudProblemSubscribe)
 		r.armOfflineLocked(p, offlineGrace)
 		log.Printf("[%s] cloud subscribe failed: %v. Trying again in %s.", p.Name, err, cloudNudgeGap)
 		return
@@ -503,6 +517,7 @@ func (r *cloudRunner) loop() {
 		if isCloudAuthErr(err) {
 			detail := fmt.Sprintf("Bambu Cloud rejected the sign-in (%v). The token has probably expired: link the account again in Settings. The bridge will not retry on its own.", err)
 			r.setStatus(CloudStateAuthFailed, detail, 0, failures)
+			r.setProblem(problemForState(CloudStateAuthFailed))
 			log.Printf("[bambu-cloud] %s", detail)
 			if OnCloudAuthFailed != nil {
 				go OnCloudAuthFailed()
@@ -539,6 +554,7 @@ func (r *cloudRunner) loop() {
 			detail = fmt.Sprintf("Connection lost (%v). Retrying in %s.", err, wait.Round(time.Second))
 		}
 		r.setStatus(state, detail, time.Now().Add(wait).Unix(), failures)
+		r.setProblem(problemForState(state))
 		log.Printf("[bambu-cloud] %s", detail)
 
 		select {
@@ -668,6 +684,7 @@ func (r *cloudRunner) connectAndServe() error {
 		clientMutex.Unlock()
 		markConnected(p.Name)
 	}
+	r.problem = ""
 	r.mu.Unlock()
 	r.setStatus(CloudStateConnected, "", 0, 0)
 
@@ -764,7 +781,7 @@ func (r *cloudRunner) dropClient() {
 	}
 	clientMutex.Unlock()
 	for _, name := range names {
-		markDisconnected(name)
+		markDisconnectedWhy(name, CloudProblemLost) // the loop narrows this down right after
 	}
 	// The Bridge is up and the cloud session is not: tell FoxTrack the printers
 	// are unreachable if the session has not come back by then.
@@ -821,6 +838,15 @@ func (r *cloudRunner) handleMessage(c mqtt.Client, msg mqtt.Message) {
 	p, ok := r.printers[serial]
 	if ok {
 		r.lastMsg[serial] = time.Now()
+		// Reports are arriving, so the subscribe worked after all (it answered
+		// late): the card must not keep saying it failed, and the handler below
+		// must not read that text as the printer's last error.
+		if _, failed := r.subFailed[serial]; failed {
+			delete(r.subFailed, serial)
+			if GetPrinterState(p.Name).Status == "disconnected" {
+				markConnected(p.Name)
+			}
+		}
 	}
 	onIP := r.onIP
 	r.mu.Unlock()

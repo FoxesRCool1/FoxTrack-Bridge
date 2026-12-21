@@ -610,6 +610,8 @@
                 </div>
                 <!-- The connection check: what the test found and where to look. -->
                 <div id="checkResult" role="status" aria-live="polite" class="hidden md:col-span-2 rounded-md border px-3 py-2.5 flex items-start gap-2.5"></div>
+                <!-- Shown for Bambu Cloud printers, where Test connection is hidden. -->
+                <p id="cloudNoTestHint" class="hidden md:col-span-2 text-xs text-text-2">Bambu Cloud printers connect through your Bambu account, so they are checked in Settings, Bambu Cloud.</p>
                 <p id="addPrinterError" class="hidden md:col-span-2 text-xs text-danger"></p>
                 <!-- Stays at the bottom of the window while the form scrolls, so Test and Add are always in reach. -->
                 <div class="md:col-span-2 sticky -bottom-6 z-10 -mx-6 -mb-6 flex flex-wrap items-center gap-2 border-t border-border bg-surface px-6 pb-6 pt-3">
@@ -3527,6 +3529,8 @@ function onBrandChange() {
     if (cd) cd.classList.toggle('hidden', !pickDevice);
     const tb = document.getElementById('testBtn');
     if (tb) tb.style.display = isCloud ? 'none' : '';
+    const nt = document.getElementById('cloudNoTestHint');
+    if (nt) nt.classList.toggle('hidden', !isCloud);
     const li = document.getElementById('labelIp');
     if (li) li.textContent = isCloud ? 'Printer IP (optional, for the camera)' : 'IP address';
     if (pickDevice) loadCloudDevices(false);
