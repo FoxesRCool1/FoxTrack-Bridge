@@ -17,16 +17,22 @@ var (
 )
 
 // List returns the finished videos, newest first.
-func (r *Recorder) List() []Meta {
-	entries, _ := os.ReadDir(r.dir)
+func (r *Recorder) List() []Meta { return r.listDirs(r.readDirs()) }
+
+func (r *Recorder) listDirs(dirs []string) []Meta {
 	out := []Meta{}
-	for _, e := range entries {
-		id, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok || e.IsDir() || !ValidID(id) {
-			continue
-		}
-		if m, err := r.meta(id); err == nil {
-			out = append(out, m)
+	seen := map[string]bool{}
+	for _, dir := range dirs {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			id, ok := strings.CutSuffix(e.Name(), ".json")
+			if !ok || e.IsDir() || !ValidID(id) || seen[id] {
+				continue
+			}
+			seen[id] = true
+			if m, err := r.meta(id); err == nil {
+				out = append(out, m)
+			}
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -38,12 +44,36 @@ func (r *Recorder) List() []Meta {
 	return out
 }
 
+// readDirs lists where finished videos are read from: the recorder's folder,
+// then the older folder an earlier version stored them in.
+func (r *Recorder) readDirs() []string {
+	if r.fallback == "" || r.fallback == r.dir {
+		return []string{r.dir}
+	}
+	return []string{r.dir, r.fallback}
+}
+
+// dirFor returns the folder holding id's details: the recorder's own, unless
+// only the older folder has it.
+func (r *Recorder) dirFor(id string) string {
+	if _, err := os.Stat(filepath.Join(r.dir, id+".json")); err == nil {
+		return r.dir
+	}
+	for _, d := range r.readDirs()[1:] {
+		if _, err := os.Stat(filepath.Join(d, id+".json")); err == nil {
+			return d
+		}
+	}
+	return r.dir
+}
+
 // meta reads a video's details and checks that its video file is there.
 func (r *Recorder) meta(id string) (Meta, error) {
 	if !ValidID(id) {
 		return Meta{}, ErrBadID
 	}
-	data, err := os.ReadFile(filepath.Join(r.dir, id+".json"))
+	dir := r.dirFor(id)
+	data, err := os.ReadFile(filepath.Join(dir, id+".json"))
 	if err != nil {
 		return Meta{}, ErrNotFound
 	}
@@ -52,11 +82,11 @@ func (r *Recorder) meta(id string) (Meta, error) {
 		return Meta{}, ErrNotFound
 	}
 	m.ID = id
-	if _, err := os.Stat(filepath.Join(r.dir, id+"."+m.Format)); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, id+"."+m.Format)); err != nil {
 		return Meta{}, ErrNotFound
 	}
 	if m.Poster {
-		_, err := os.Stat(filepath.Join(r.dir, id+".jpg"))
+		_, err := os.Stat(filepath.Join(dir, id+".jpg"))
 		m.Poster = err == nil
 	}
 	return m, nil
@@ -73,9 +103,9 @@ func (r *Recorder) Open(id string, poster bool) (string, Meta, error) {
 		if !m.Poster {
 			return "", Meta{}, ErrNotFound
 		}
-		return filepath.Join(r.dir, id+".jpg"), m, nil
+		return filepath.Join(r.dirFor(id), id+".jpg"), m, nil
 	}
-	return filepath.Join(r.dir, id+"."+m.Format), m, nil
+	return filepath.Join(r.dirFor(id), id+"."+m.Format), m, nil
 }
 
 // Delete removes a video with its details and poster.
@@ -84,7 +114,7 @@ func (r *Recorder) Delete(id string) error {
 	if err != nil {
 		return err
 	}
-	base := filepath.Join(r.dir, id)
+	base := filepath.Join(r.dirFor(id), id)
 	os.Remove(base + "." + m.Format)
 	os.Remove(base + ".jpg")
 	return os.Remove(base + ".json")
@@ -125,7 +155,7 @@ func (r *Recorder) Cleanup(keepDays int) int {
 	}
 	cutoff := now.Add(-time.Duration(keepDays) * 24 * time.Hour).Unix()
 	removed := 0
-	for _, m := range r.List() {
+	for _, m := range r.listDirs([]string{r.dir}) {
 		if m.End < cutoff && r.Delete(m.ID) == nil {
 			removed++
 		}

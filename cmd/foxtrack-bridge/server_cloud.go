@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"foxtrack-bridge/cloud"
@@ -19,18 +22,73 @@ import (
 // through the cloud package, which paces it; nothing here loops or polls.
 
 // cloudSessionFromConfig returns the MQTT session for the linked account, or
-// nil when there is no usable token (unlinked or expired).
+// nil when there is no usable token (unlinked or expired). A saved sign-in that
+// is already expired is logged once, so a printer that stays offline after a
+// restart has a reason in the log as well as on its card.
 func cloudSessionFromConfig(cfg *config.Config) *mqttpkg.CloudSession {
 	bc := cfg.BambuCloud
-	if !bc.Linked() || bc.MQTTUsername == "" || bc.Expired(time.Now().Unix()) {
+	if !bc.Linked() || bc.MQTTUsername == "" {
 		return nil
 	}
+	if bc.Expired(time.Now().Unix()) {
+		logCloudSignInProblem(fmt.Sprintf("the saved Bambu sign-in expired on %s. Printers added through Bambu Cloud stay offline until you sign in again in Settings, Bambu Cloud.",
+			time.Unix(bc.ExpiresAt, 0).Format("2006-01-02")))
+		return nil
+	}
+	cloudSignInLog.reset()
 	return &mqttpkg.CloudSession{
 		Broker:   cloud.Broker(bc.Region),
 		Username: bc.MQTTUsername,
 		Token:    bc.AccessToken,
 	}
 }
+
+// cloudNoSessionProblem says why cloudSessionFromConfig has no session for cfg,
+// for the cards of the cloud printers: the sign-in is dead, or there is none.
+func cloudNoSessionProblem(cfg *config.Config) string {
+	bc := cfg.BambuCloud
+	if bc.Linked() && bc.MQTTUsername != "" && bc.Expired(time.Now().Unix()) {
+		return mqttpkg.CloudProblemSignIn
+	}
+	return mqttpkg.CloudProblemNotLinked
+}
+
+// cloudSignInLog makes an expired or rejected sign-in one log line, not one per
+// config save: it is written when the problem is found, and again only after
+// a working sign-in was seen in between.
+var cloudSignInLog signInLog
+
+type signInLog struct {
+	mu     sync.Mutex
+	logged bool
+}
+
+// once logs msg unless this problem was already logged. Reports whether it did.
+func (l *signInLog) once(msg string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.logged {
+		return false
+	}
+	l.logged = true
+	log.Printf("[bambu-cloud] %s", msg)
+	return true
+}
+
+// seen records a problem that was already logged elsewhere.
+func (l *signInLog) seen() {
+	l.mu.Lock()
+	l.logged = true
+	l.mu.Unlock()
+}
+
+func (l *signInLog) reset() {
+	l.mu.Lock()
+	l.logged = false
+	l.mu.Unlock()
+}
+
+func logCloudSignInProblem(msg string) { cloudSignInLog.once(msg) }
 
 // syncCloud reconciles the account connection with cfg.
 func syncCloud(cfg *config.Config) {
@@ -41,32 +99,27 @@ func syncCloud(cfg *config.Config) {
 			printers = append(printers, mqttPrinter(p, cfg))
 		}
 	}
-	mqttpkg.SetCloudPrinters(sess, printers, onCloudIP)
+	mqttpkg.SetCloudPrinters(sess, printers, onCloudIP, cloudNoSessionProblem(cfg))
 }
 
 // onCloudIP stores the LAN IP a cloud printer reported so the camera keeps
 // working across restarts. Called off the MQTT goroutine; the mutex is never
 // held across the save.
 func onCloudIP(serial, ip string) {
-	configMutex.Lock()
-	changed := false
-	for i := range configStore.Printers {
-		p := &configStore.Printers[i]
-		if p.IsCloud() && p.Serial == serial && p.IP != ip {
-			p.IP = ip
-			changed = true
+	stale := func(p config.Printer) bool { return p.IsCloud() && p.Serial == serial && p.IP != ip }
+	ch, _ := editConfig(func(next *config.Config) error {
+		if !slices.ContainsFunc(next.Printers, stale) {
+			return errNoConfigChange
 		}
-	}
-	var cfg *config.Config
-	if changed {
-		cfg = configStore.Clone()
-	}
-	configMutex.Unlock()
-	if !changed {
-		return
-	}
-	if err := config.SaveConfig(cfg); err != nil {
-		log.Printf("Warning: failed to save config: %v", err)
+		for i := range next.Printers {
+			if stale(next.Printers[i]) {
+				next.Printers[i].IP = ip
+			}
+		}
+		return nil
+	})
+	if ch.SaveErr != nil {
+		log.Printf("Warning: failed to save config: %v", ch.SaveErr)
 	}
 }
 
@@ -83,18 +136,18 @@ func cloudAccount() *config.BambuCloud {
 
 // storeCloudSession saves a fresh sign-in and (re)starts the connection.
 func storeCloudSession(sess *cloud.Session) error {
-	configMutex.Lock()
-	configStore.BambuCloud = &config.BambuCloud{
-		Region:       sess.Region,
-		Email:        sess.Email,
-		AccessToken:  sess.Token,
-		MQTTUsername: sess.Username,
-		IssuedAt:     sess.IssuedAt,
-		ExpiresAt:    sess.ExpiresAt,
-	}
-	cfg := configStore.Clone()
-	configMutex.Unlock()
-	saveErr := config.SaveConfig(cfg)
+	ch, _ := editConfig(func(next *config.Config) error {
+		next.BambuCloud = &config.BambuCloud{
+			Region:       sess.Region,
+			Email:        sess.Email,
+			AccessToken:  sess.Token,
+			MQTTUsername: sess.Username,
+			IssuedAt:     sess.IssuedAt,
+			ExpiresAt:    sess.ExpiresAt,
+		}
+		return nil
+	})
+	cfg, saveErr := ch.Saved, ch.SaveErr
 	log.Printf("[bambu-cloud] linked %s (%s); token valid until %s", sess.Email, sess.Region, time.Unix(sess.ExpiresAt, 0).Format("2006-01-02"))
 	syncCloud(cfg)
 	return saveErr
@@ -103,18 +156,21 @@ func storeCloudSession(sess *cloud.Session) error {
 // expireCloudToken marks the stored token dead after Bambu rejected it, so
 // nothing retries with it and the dashboard asks for a new sign-in.
 func expireCloudToken() {
-	configMutex.Lock()
-	if configStore.BambuCloud == nil {
-		configMutex.Unlock()
+	cloudSignInLog.once("Bambu rejected the saved sign-in. Printers added through Bambu Cloud stay offline until you sign in again in Settings, Bambu Cloud.")
+	ch, _ := editConfig(func(next *config.Config) error {
+		if next.BambuCloud == nil {
+			return errNoConfigChange
+		}
+		next.BambuCloud.ExpiresAt = time.Now().Unix()
+		return nil
+	})
+	if ch.Saved == nil {
 		return
 	}
-	configStore.BambuCloud.ExpiresAt = time.Now().Unix()
-	cfg := configStore.Clone()
-	configMutex.Unlock()
-	if err := config.SaveConfig(cfg); err != nil {
-		log.Printf("Warning: failed to save config: %v", err)
+	if ch.SaveErr != nil {
+		log.Printf("Warning: failed to save config: %v", ch.SaveErr)
 	}
-	syncCloud(cfg)
+	syncCloud(ch.Saved)
 }
 
 type cloudStatusResponse struct {
@@ -303,11 +359,11 @@ func handleCloudUnlink(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	configMutex.Lock()
-	configStore.BambuCloud = nil
-	cfg := configStore.Clone()
-	configMutex.Unlock()
-	saveErr := config.SaveConfig(cfg)
+	ch, _ := editConfig(func(next *config.Config) error {
+		next.BambuCloud = nil
+		return nil
+	})
+	cfg, saveErr := ch.Saved, ch.SaveErr
 	syncCloud(cfg)
 	log.Printf("[bambu-cloud] account unlinked")
 	if saveErr != nil {
@@ -335,10 +391,10 @@ func handleCloudRetry(w http.ResponseWriter, r *http.Request) {
 func cloudDevices(ctx context.Context, force bool) ([]cloud.Device, error) {
 	bc := cloudAccount()
 	if !bc.Linked() {
-		return nil, errors.New("link your Bambu account in Settings first")
+		return nil, errors.New("Sign in to your Bambu account first.")
 	}
 	if bc.Expired(time.Now().Unix()) {
-		return nil, errors.New("the Bambu sign-in has expired; link the account again in Settings")
+		return nil, errors.New("Your Bambu sign-in has expired. Sign in again in Settings, Advanced, Bambu Cloud.")
 	}
 	devs, err := cloud.NewClient(bc.Region).Devices(ctx, bc.AccessToken, force)
 	if errors.Is(err, cloud.ErrUnauthorized) {

@@ -1,0 +1,35 @@
+{
+  "RT_GROUP_ICON": {
+    "APP": {
+      "0000": "../../../assets/logo.png"
+    }
+  },
+  "RT_MANIFEST": {
+    "#1": {
+      "0409": {
+        "identity": {"name": "FoxTrack.Bridge", "version": "1.0.0.0"},
+        "description": "FoxTrack Bridge",
+        "minimum-os": "win7",
+        "execution-level": "as invoker",
+        "dpi-awareness": "system"
+      }
+    }
+  },
+  "RT_VERSION": {
+    "#1": {
+      "0000": {
+        "fixed": {"file_version": "0.0.0.0", "product_version": "0.0.0.0"},
+        "info": {
+          "0409": {
+            "CompanyName": "FoxTrack",
+            "FileDescription": "FoxTrack Bridge",
+            "InternalName": "FoxTrack-Bridge",
+            "OriginalFilename": "FoxTrack-Bridge-Windows.exe",
+            "ProductName": "FoxTrack Bridge",
+            "LegalCopyright": "FoxTrack"
+          }
+        }
+      }
+    }
+  }
+}

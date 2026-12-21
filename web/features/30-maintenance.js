@@ -1,6 +1,6 @@
 // Maintenance: reminders that come due after some hours of printing. The hours
 // are counted from each printer's print history on this machine.
-const mt = { root: null, printers: null, open: new Set(), editing: null, pending: new Map() };
+const mt = { root: null, printers: null, open: new Set(), editing: null, pending: new Map(), done: new Map() };
 
 const mtStyle = document.createElement('style');
 mtStyle.textContent = `
@@ -8,7 +8,7 @@ mtStyle.textContent = `
 #settings-maintenance .mt-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding-bottom: .625rem; }
 #settings-maintenance .mt-task { padding: .75rem 0; border-top: 1px solid var(--border); }
 #settings-maintenance .mt-line { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
-#settings-maintenance .mt-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .875rem; font-weight: 500; }
+#settings-maintenance .mt-name { min-width: 0; overflow-wrap: anywhere; font-size: .875rem; font-weight: 500; }
 #settings-maintenance .mt-chip { flex-shrink: 0; font-size: .6875rem; padding: .125rem .5rem; border-radius: 9999px; border: 1px solid var(--border); color: var(--text-2); }
 #settings-maintenance .mt-soon .mt-chip { border-color: color-mix(in srgb, var(--warning) 60%, transparent); color: var(--warning); }
 #settings-maintenance .mt-due .mt-chip { border-color: color-mix(in srgb, var(--danger) 60%, transparent); color: var(--danger); }
@@ -73,10 +73,10 @@ function mtPrinterHtml(p) {
     const body = tasks.length
         ? tasks.map(mtTaskHtml).join('')
         : '<div class="mt-task"><p class="text-sm text-text-2">No reminders for this printer yet. The suggested tasks start counting from now.</p>'
-            + '<button type="button" class="btn-primary mt-3" data-mt-act="suggested">Add the suggested tasks</button></div>';
+            + '<button type="button" class="btn-outline mt-3" data-mt-act="suggested">Add the suggested tasks</button></div>';
     const adding = mt.open.has(p.id);
     return '<div class="mt-printer" data-printer="' + escHtml(p.id) + '">'
-        + '<div class="mt-head"><div class="min-w-0"><h3 class="text-sm font-medium truncate" data-no-i18n>' + escHtml(p.name) + '</h3></div>'
+        + '<div class="mt-head"><div class="min-w-0"><h3 class="text-sm font-medium wrap-any" data-no-i18n>' + escHtml(p.name) + '</h3></div>'
         + (adding ? '' : '<button type="button" class="btn-outline btn-xs" data-mt-act="add">Add a task</button>') + '</div>'
         + body
         + (adding ? mtFormHtml({ presets: p.presets }) : '')
@@ -107,6 +107,11 @@ async function mtLoad(quiet) {
             const f = mtFind(t.id);
             if (f) f.p.tasks.push(t);
         }
+        // A "Done" still in its undo window keeps showing zero hours across a reload.
+        for (const id of mt.done.keys()) {
+            const f = mtFind(id);
+            if (f) Object.assign(f.t, { hours: 0, percent: 0, status: 'ok' });
+        }
         mt.open = new Set([...mt.open].filter(id => mt.printers.some(p => p.id === id)));
         mtRenderAll();
     } catch (e) {
@@ -121,23 +126,38 @@ async function mtLoad(quiet) {
     }
 }
 
-async function mtMarkDone(id) {
+function mtMarkDone(id) {
     const f = mtFind(id);
-    if (!f || f.t.busy) return;
+    if (!f || mt.done.has(id)) return;
     const before = { hours: f.t.hours, percent: f.t.percent, status: f.t.status };
-    Object.assign(f.t, { hours: 0, percent: 0, status: 'ok', busy: true });
+    mt.done.set(id, before);
+    Object.assign(f.t, { hours: 0, percent: 0, status: 'ok' });
     mtRenderPrinter(f.p.id);
+    undoBar('“{0}” marked done.', f.t.name, {
+        ms: 10000,
+        onUndo() {
+            // Nothing was sent yet.
+            mt.done.delete(id);
+            const again = mtFind(id);
+            if (again) { Object.assign(again.t, before); mtRenderPrinter(again.p.id); }
+        },
+        onCommit() { mtSendDone(id, before); },
+    });
+}
+
+async function mtSendDone(id, before) {
     try {
         const v = await apiFetch('/api/maintenance/' + encodeURIComponent(id) + '/done', { method: 'POST' });
-        Object.assign(f.t, v, { busy: false });
-        toast('Marked as done');
+        const f = mtFind(id);
+        if (f) Object.assign(f.t, v);
     } catch (e) {
-        Object.assign(f.t, before, { busy: false });
+        const f = mtFind(id);
+        if (f) Object.assign(f.t, before);
         toast(friendlyError(e.message), 'error');
     }
-    mtRenderPrinter(f.p.id);
-    const again = mt.root.querySelector('.mt-task[data-task="' + CSS.escape(id) + '"] [data-mt-act="done"]');
-    if (again) again.focus();
+    mt.done.delete(id);
+    const f = mtFind(id);
+    if (f) mtRenderPrinter(f.p.id);
 }
 
 function mtDelete(id) {
@@ -153,9 +173,7 @@ function mtDelete(id) {
             const task = mt.pending.get(id);
             if (!task) return;
             mt.pending.delete(id);
-            const again = mtFind(id);
-            if (again) again.p.tasks.push(task);
-            mtRenderPrinter(task.printer_id);
+            mtLoad(true);
         },
         onCommit() {
             (async () => {
@@ -190,7 +208,7 @@ async function mtSaveForm(form) {
     const name = form.querySelector('[data-mt-name]').value.trim();
     const every = Number(form.querySelector('[data-mt-every]').value.trim().replace(',', '.'));
     if (!name) return fail('Give the task a name.');
-    if (!Number.isFinite(every) || every <= 0) return fail('Enter the printing hours between jobs, more than 0.');
+    if (!Number.isFinite(every) || every <= 0) return fail('Enter the printing hours between each time, more than 0.');
     const btn = form.querySelector('[data-mt-act="save"]');
     btn.disabled = true;
     try {

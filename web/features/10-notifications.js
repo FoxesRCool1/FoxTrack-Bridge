@@ -33,7 +33,7 @@ const NF_FIELDS = {
     ntfy: [
         { k: 'url', label: 'Topic URL', ph: 'https://ntfy.sh/my-private-topic',
           tip: 'Pick a topic name nobody can guess, because anyone who knows it can read it. Subscribe to the same topic in the ntfy app. For your own server, use its address.' },
-        { k: 'token', label: 'Access token (optional)', ph: 'tk_…', secret: 'token_set', optional: true,
+        { k: 'token', label: 'Access token, optional', ph: 'tk_…', secret: 'token_set', optional: true,
           tip: 'Only for a protected topic or a self-hosted server. In the ntfy web app: Account, Access tokens, Create token.' },
     ],
     pushover: [
@@ -55,7 +55,7 @@ const NF_FIELDS = {
         { k: 'smtp.security', label: 'Security', half: true, select: [['starttls', 'STARTTLS (usually port 587)'], ['tls', 'TLS (usually port 465)'], ['none', 'None (port 25, not private)']] },
         { k: 'smtp.username', label: 'Username', ph: 'Often your email address', half: true },
         { k: 'smtp.password', label: 'Password', secret: 'smtp.password_set', half: true, pw: true },
-        { k: 'smtp.from', label: 'From', ph: 'Fox Bridge <bridge@example.com>',
+        { k: 'smtp.from', label: 'From', ph: 'FoxTrack Bridge <bridge@example.com>',
           tip: 'The sender address. Many providers only allow your own address here.' },
         { k: 'target', label: 'Send to', ph: 'you@example.com, partner@example.com',
           tip: 'One or more addresses, separated by commas.' },
@@ -65,6 +65,17 @@ const NF_FIELDS = {
           tip: 'Receives a JSON POST for every event: event, printer, file, progress, message, code, severity, time and, for prints that ended, the record. Handy for Home Assistant, n8n or Node-RED.' },
     ],
 };
+
+// After a restore: true when an enabled channel lacks a webhook URL, token or
+// mail login that a backup never holds. Read-only; false when it cannot tell.
+async function nfLostSecrets() {
+    try {
+        const v = await apiFetch('/api/notifications');
+        return (v.channels || []).some(ch => ch.enabled && (
+            (ch.kind === 'email' && ch.smtp && ch.smtp.username && !ch.smtp.password_set)
+            || (NF_FIELDS[ch.kind] || []).some(f => !f.optional && !f.pw && (f.secret ? !nfGet(ch, f.secret) : (f.k === 'url' && !ch.url)))));
+    } catch (_) { return false; }
+}
 
 const NF_PRIVACY = 'Messages go from this machine straight to the service you pick. With Picture on, a camera photo is attached.';
 
@@ -255,13 +266,15 @@ function nfRender() {
         + d.services.map(s => '<button type="button" class="btn-outline btn-lg" data-act="add" data-kind="' + escHtml(s.kind) + '"><i class="fas fa-plus" aria-hidden="true"></i> ' + escHtml(s.name) + '</button>').join('')
         + '</div></div>';
     h += '<div class="mt-8 border-t border-border pt-5"><div class="label-row"><span class="field-label" id="nfQuietLabel">Quiet hours</span>'
-        + tip('Between these times only failed prints, printer alarms and their all-clear are sent. Other messages are dropped. Uses this machine\'s clock.', 'About quiet hours') + '</div>'
+        + tip('Between these times only failed prints and fatal or serious printer alarms (with their all-clear) are sent. Other messages are dropped. Uses the Bridge\'s clock; in Docker, set the TZ variable to change its time zone.', 'About quiet hours') + '</div>'
         + '<div class="nf-quiet" role="group" aria-labelledby="nfQuietLabel">'
         + '<input id="nfQs" type="time" class="field" aria-label="Quiet hours start" value="' + escHtml(d.quiet_start || '') + '">'
         + '<span class="text-sm text-text-2">to</span>'
         + '<input id="nfQe" type="time" class="field" aria-label="Quiet hours end" value="' + escHtml(d.quiet_end || '') + '">'
         + '<button type="button" class="btn-ghost btn-lg" data-act="quiet-clear">Clear</button>'
-        + '<span id="nfQuietMsg" class="text-xs text-text-2" role="status"></span></div></div>';
+        + '<span id="nfQuietMsg" class="text-xs text-text-2" role="status"></span></div>'
+        + (d.bridge_time ? '<p id="nfBridgeTime" class="text-xs text-text-2 mt-2">Bridge time now: ' + escHtml(d.bridge_time) + (d.bridge_zone ? ' (' + escHtml(d.bridge_zone) + ')' : '') + '</p>' : '')
+        + '</div>';
     h += '<div class="mt-5"><div class="label-row"><label for="nfAdm" class="field-label">Almost-done alert (minutes before the end)</label>'
         + tip('A channel that listens to “Almost done” gets a message once per print, when the printer’s own estimate says this many minutes are left. Leave it empty for the default of 10.', 'About the almost-done alert') + '</div>'
         + '<input id="nfAdm" type="number" inputmode="numeric" min="1" max="120" step="1" placeholder="10" class="field" style="width:6rem" aria-label="Almost-done alert (minutes before the end)" value="' + (d.almost_done_minutes || '') + '"></div>';
@@ -304,7 +317,7 @@ function nfEditorHtml(ch) {
     const chosen = new Set(ch.events || []);
     const ft = nfFtEvents();
     let h = '<div class="nf-grid2">';
-    h += '<div class="nf-full"><label for="nf-' + key + '-name" class="field-label">Name (optional)</label>'
+    h += '<div class="nf-full"><label for="nf-' + key + '-name" class="field-label">Name, optional</label>'
         + '<input id="nf-' + key + '-name" data-f="name" class="field" maxlength="60" autocomplete="off" placeholder="' + escHtml(svc.name) + '" value="' + escHtml(ch.name || '') + '"></div>';
     h += fields.map(f => nfFieldHtml(ch, f, key)).join('');
     h += '</div>';
@@ -327,6 +340,11 @@ function nfEditorHtml(ch) {
         h += '<div class="mt-4 flex items-center justify-between gap-4"><div class="min-w-0"><p class="text-sm font-medium" id="nf-' + key + '-picL">Picture</p>'
             + tip('<span class="block">Attach a camera photo to each message.</span><span class="block mt-1.5">' + fill('The photo is sent to {0} along with the message. Printers without a camera send text only.', escHtml(svc.name)) + '</span>', 'About the picture') + '</div>'
             + '<button type="button" id="nf-' + key + '-pic" class="switch shrink-0" role="switch" data-act="picture" aria-checked="' + (ch.snapshot ? 'true' : 'false') + '" aria-labelledby="nf-' + key + '-picL"><span class="switch-thumb"></span></button></div>';
+    }
+
+    if (ch.kind === 'webhook') {
+        h += '<label class="nf-check mt-4" for="nf-' + key + '-priv"><input type="checkbox" id="nf-' + key + '-priv" data-allow-private' + (ch.allow_private ? ' checked' : '') + '> This address is on my network</label>'
+            + '<p class="mt-1 text-xs text-text-2">Leave this off for a service on the internet. The Bridge then refuses an address on your own network, so a webhook cannot be used to reach other devices here.</p>';
     }
 
     h += '<p class="nf-result mt-4 text-text-2" role="status" aria-live="polite" data-result></p>';
@@ -359,6 +377,8 @@ function nfRead(card, ch) {
     out.events = [...card.querySelectorAll('[data-ev]')].filter(x => x.checked).map(x => x.dataset.ev);
     const all = card.querySelector('[data-act="all-printers"]');
     out.printers = !all || all.getAttribute('aria-checked') === 'true' ? [] : [...card.querySelectorAll('[data-pr]')].filter(x => x.checked).map(x => x.dataset.pr);
+    const priv = card.querySelector('[data-allow-private]');
+    if (priv) out.allow_private = priv.checked;
     const pic = card.querySelector('[data-act="picture"]');
     out.snapshot = !!pic && pic.getAttribute('aria-checked') === 'true';
     if (ch._clear) {
@@ -371,7 +391,7 @@ function nfRead(card, ch) {
 // nfReq is what the server gets for a channel that is not being edited: the
 // view as it came (no secrets), so blank secrets keep the stored ones.
 function nfReq(c) {
-    return { id: c.id, name: c.name, kind: c.kind, enabled: !!c.enabled, url: c.url, target: c.target, smtp: c.smtp, events: c.events, printers: c.printers, snapshot: !!c.snapshot };
+    return { id: c.id, name: c.name, kind: c.kind, enabled: !!c.enabled, url: c.url, target: c.target, smtp: c.smtp, events: c.events, printers: c.printers, snapshot: !!c.snapshot, allow_private: c.kind === 'webhook' ? !!c.allow_private : undefined };
 }
 
 async function nfPost(channels, extra) {
@@ -499,7 +519,7 @@ async function nfToggle(ch, btn) {
         ch.enabled = on; // only the row changes, so an open editor keeps what was typed
     } catch (e) {
         btn.setAttribute('aria-checked', on ? 'false' : 'true');
-        toast(e.message, 'error');
+        toast(friendlyError(e.message), 'error');
     } finally { NF.busy = false; }
 }
 
@@ -546,7 +566,7 @@ async function nfTest(card, ch, btn) {
             out.textContent = fill('Test sent. Check {0}.', nfService(ch.kind).name);
         } else {
             out.className = 'nf-result mt-4 text-danger';
-            out.textContent = r.error || 'The test failed.';
+            out.textContent = (r.error ? friendlyError(r.error) : 'The test failed.');
         }
         if (!ch._draft) { ch.last = { time: Math.floor(Date.now() / 1000), ok: !!r.ok, error: r.error }; nfUpdateRow(ch); }
     } catch (e) {
@@ -594,7 +614,7 @@ function nfDelete(ch) {
                     NF.pending.delete(id);
                     NF.chs.forEach(c => { if (c.id === id) c._deleted = false; });
                     nfRender();
-                    toast('Could not remove ' + nfTitle(ch) + ': ' + e.message, 'error');
+                    toast('Could not remove ' + nfTitle(ch) + ': ' + friendlyError(e.message), 'error');
                 } finally { NF.busy = false; }
             })();
         },
@@ -612,7 +632,7 @@ async function nfSaveQuiet() {
         const v = await apiFetch('/api/notifications', { method: 'POST', body: JSON.stringify({ quiet_start: s, quiet_end: e }) });
         NF.data.quiet_start = v.quiet_start; NF.data.quiet_end = v.quiet_end;
         msg.className = 'text-xs text-text-2';
-        msg.textContent = s ? fill('Saved. Only failures and alarms get through from {0} to {1}.', s, e) : 'Saved. No quiet hours.';
+        msg.textContent = s ? fill('Saved. Only failures and serious alarms get through from {0} to {1}.', s, e) : 'Saved. No quiet hours.';
     } catch (err) {
         msg.className = 'text-xs text-danger';
         msg.textContent = friendlyError(err.message);

@@ -121,43 +121,60 @@ func handleAISettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		configMutex.Lock()
-		if configStore.AI == nil {
-			configStore.AI = &config.AI{}
+		// A key must not travel over plain http, and plain http must stay on
+		// this network (ai.ResolveBaseURL says why).
+		if (req.Preset == ai.PresetCustom || req.Preset == ai.PresetLocal) && strings.TrimSpace(req.BaseURL) != "" {
+			// The key that would be in use: a new one, or the stored one while
+			// the endpoint is unchanged (a changed endpoint drops it).
+			key := ""
+			if req.APIKey != nil {
+				key = strings.TrimSpace(*req.APIKey)
+			} else if st := aiSettings(); sameAIEndpoint(ai.Settings{Preset: st.Preset, BaseURL: st.BaseURL}, ai.Settings{Preset: req.Preset, BaseURL: strings.TrimSpace(req.BaseURL)}) {
+				key = st.APIKey
+			}
+			if _, err := (ai.Settings{Preset: req.Preset, BaseURL: req.BaseURL, APIKey: key}).ResolveBaseURL(); err != nil {
+				writeErr(w, http.StatusBadRequest, "The base URL is not accepted: "+err.Error()+".")
+				return
+			}
 		}
-		stored := configStore.AI
-		oldEndpoint := ai.Settings{Preset: stored.Preset, BaseURL: stored.BaseURL}
-		stored.Enabled = req.Enabled
-		stored.Preset = req.Preset
-		stored.BaseURL = strings.TrimSpace(req.BaseURL)
-		stored.Model = strings.TrimSpace(req.Model)
-		stored.AllowCamera = req.AllowCamera
-		// watch_failures and watch_every_min are optional: a POST that omits
-		// them keeps the stored values, the same way an omitted api_key keeps
-		// the stored key.
-		if req.WatchFailures != nil {
-			stored.WatchFailures = *req.WatchFailures
-		}
-		if req.WatchEveryMin != nil {
-			stored.WatchEveryMin = *req.WatchEveryMin
-		}
-		// A nil api_key means "keep what is stored"; an empty string means
-		// "clear it". The dashboard only ever sees api_key_set, so it sends nil
-		// unless the user actually typed a new key or cleared the box.
-		// A kept key only survives while it still goes to the same endpoint:
-		// a new provider or base URL without a new key drops the old one.
-		if req.APIKey != nil {
-			stored.APIKey = strings.TrimSpace(*req.APIKey)
-		} else if stored.APIKey != "" && !sameAIEndpoint(oldEndpoint, ai.Settings{Preset: stored.Preset, BaseURL: stored.BaseURL}) {
-			stored.APIKey = ""
-			log.Printf("[assistant] provider endpoint changed with no new key; the saved API key was cleared")
-		}
-		view := redactAI(stored)
-		cfg := configStore.Clone()
-		configMutex.Unlock()
 
-		if err := config.SaveConfig(cfg); err != nil {
-			writeSaveFailed(w, err)
+		var view *redactedAI
+		ch, _ := editConfig(func(next *config.Config) error {
+			if next.AI == nil {
+				next.AI = &config.AI{}
+			}
+			stored := next.AI
+			oldEndpoint := ai.Settings{Preset: stored.Preset, BaseURL: stored.BaseURL}
+			stored.Enabled = req.Enabled
+			stored.Preset = req.Preset
+			stored.BaseURL = strings.TrimSpace(req.BaseURL)
+			stored.Model = strings.TrimSpace(req.Model)
+			stored.AllowCamera = req.AllowCamera
+			// watch_failures and watch_every_min are optional: a POST that omits
+			// them keeps the stored values, the same way an omitted api_key keeps
+			// the stored key.
+			if req.WatchFailures != nil {
+				stored.WatchFailures = *req.WatchFailures
+			}
+			if req.WatchEveryMin != nil {
+				stored.WatchEveryMin = *req.WatchEveryMin
+			}
+			// A nil api_key means "keep what is stored"; an empty string means
+			// "clear it". The dashboard only ever sees api_key_set, so it sends nil
+			// unless the user actually typed a new key or cleared the box.
+			// A kept key only survives while it still goes to the same endpoint:
+			// a new provider or base URL without a new key drops the old one.
+			if req.APIKey != nil {
+				stored.APIKey = strings.TrimSpace(*req.APIKey)
+			} else if stored.APIKey != "" && !sameAIEndpoint(oldEndpoint, ai.Settings{Preset: stored.Preset, BaseURL: stored.BaseURL}) {
+				stored.APIKey = ""
+				log.Printf("[assistant] provider endpoint changed with no new key; the saved API key was cleared")
+			}
+			view = redactAI(stored)
+			return nil
+		})
+		if ch.SaveErr != nil {
+			writeSaveFailed(w, ch.SaveErr)
 			return
 		}
 		json.NewEncoder(w).Encode(view)
@@ -728,29 +745,7 @@ func toolPrintHistory(printerName string, limit int) ai.ToolResult {
 func logSecrets() []string {
 	configMutex.RLock()
 	defer configMutex.RUnlock()
-
-	var secrets []string
-	add := func(s string) {
-		if len(strings.TrimSpace(s)) >= 6 {
-			secrets = append(secrets, strings.TrimSpace(s))
-		}
-	}
-	if configStore != nil {
-		add(configStore.APIKey)
-		add(configStore.FoxTrack2APIKey)
-		for _, p := range configStore.Printers {
-			add(p.LANCode)
-			add(p.APIKey)
-		}
-		if bc := configStore.BambuCloud; bc != nil {
-			add(bc.AccessToken)
-			add(bc.Email)
-		}
-		if a := configStore.AI; a != nil {
-			add(a.APIKey)
-		}
-	}
-	return secrets
+	return allSecrets(configStore)
 }
 
 func toolRecentLogs(printerName string, lines int) map[string]any {

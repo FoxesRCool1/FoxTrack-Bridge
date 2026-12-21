@@ -5,9 +5,10 @@ import (
 	"testing"
 )
 
-// The file is rewritten whole on every append, so it keeps the newest records
-// and the newest temperature samples of each.
-func TestAppend_CapsRecordsAndSamples(t *testing.T) {
+// A new record keeps the newest temperature samples, thinned. The live file
+// keeps every record until it is MaxRecords+compactSlack long (see
+// jsonl_test.go for the archive).
+func TestAppend_CapsSamples(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	// Seed the file with MaxRecords old records in one write, as a long-running
@@ -16,9 +17,7 @@ func TestAppend_CapsRecordsAndSamples(t *testing.T) {
 	for i := range old {
 		old[i] = Record{PrinterName: "Fox", StartTime: int64(i), EndTime: int64(i) + 1, Result: "finished"}
 	}
-	if err := save(old); err != nil {
-		t.Fatal(err)
-	}
+	writeLive(t, old)
 
 	samples := make([]TempSample, MaxTempSamples+10)
 	for i := range samples {
@@ -32,22 +31,20 @@ func TestAppend_CapsRecordsAndSamples(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != MaxRecords {
-		t.Fatalf("kept %d records, want %d", len(got), MaxRecords)
-	}
-	if got[0].StartTime != 1 {
-		t.Errorf("the oldest record should be dropped; first start = %d, want 1", got[0].StartTime)
+	if len(got) != MaxRecords+1 {
+		t.Fatalf("kept %d records, want %d (nothing is dropped below the compaction point)", len(got), MaxRecords+1)
 	}
 	last := got[len(got)-1]
 	if last.StartTime != 99999 {
 		t.Fatalf("the new record must be last, got start %d", last.StartTime)
 	}
-	if len(last.TempSamples) != MaxTempSamples {
-		t.Fatalf("kept %d samples, want %d", len(last.TempSamples), MaxTempSamples)
+	// The newest MaxTempSamples are kept, then thinned to MaxStoredTempSamples.
+	if len(last.TempSamples) != MaxStoredTempSamples {
+		t.Fatalf("kept %d samples, want %d", len(last.TempSamples), MaxStoredTempSamples)
 	}
-	if last.TempSamples[0].NozzleTemp != 10 || last.TempSamples[MaxTempSamples-1].NozzleTemp != float64(MaxTempSamples+9) {
+	if last.TempSamples[0].NozzleTemp != 10 || last.TempSamples[MaxStoredTempSamples-1].NozzleTemp != float64(MaxTempSamples+9) {
 		t.Errorf("the oldest samples should be the ones dropped: first=%v last=%v",
-			last.TempSamples[0].NozzleTemp, last.TempSamples[MaxTempSamples-1].NozzleTemp)
+			last.TempSamples[0].NozzleTemp, last.TempSamples[MaxStoredTempSamples-1].NozzleTemp)
 	}
 }
 

@@ -41,8 +41,8 @@ func TestDiffState_Lifecycle(t *testing.T) {
 	if got := step("printing", 3*time.Second); got != nil {
 		t.Fatalf("seeded mid-print: no start, got %v", got)
 	}
-	if got := step("paused", 6*time.Second, webhook.RelayAlarm{Source: "hms", Code: &code, Severity: "serious"}); len(got) != 2 || got[0] != events.PrintPaused || got[1] != events.PrinterError {
-		t.Fatalf("pause with alarm: got %v", got)
+	if got := step("paused", 6*time.Second, webhook.RelayAlarm{Source: "hms", Code: &code, Severity: "serious"}); len(got) != 1 || got[0] != events.PrintPaused {
+		t.Fatalf("pause with alarm is one message (the pause carries the alarm): got %v", got)
 	}
 	if got := step("paused", 9*time.Second, webhook.RelayAlarm{Source: "hms", Code: &code, Severity: "serious"}); got != nil {
 		t.Fatalf("same alarm twice: got %v", got)
@@ -179,16 +179,16 @@ func TestDiffState_AlarmsGroupedAndCleared(t *testing.T) {
 		m := "text " + code
 		return webhook.RelayAlarm{Source: "hms", Code: &c, Message: &m, Severity: sev}
 	}
-	a, b, c := al("A", "common"), al("B", "fatal"), al("C", "serious")
+	a, b, c := al("A", "fatal"), al("B", "fatal"), al("C", "fatal")
 	step := func(at time.Duration, alarms ...webhook.RelayAlarm) []events.Event {
 		return diffState(p, &mqttpkg.TelemetryData{Status: "idle", Alarms: alarms}, t0.Add(at))
 	}
 	step(0) // seed
 
-	// Three new alarms in one report: one event, worst first.
+	// Three new fatal alarms in one report: one event, at once.
 	es := step(3*time.Second, a, b, c)
 	if len(es) != 1 || es[0].Kind != events.PrinterError || len(es[0].Alarms) != 3 ||
-		es[0].Alarms[0].Code != "B" || es[0].Alarms[1].Code != "C" || es[0].Code != "B" {
+		es[0].Alarms[0].Code != "A" || es[0].Alarms[1].Code != "B" || es[0].Code != "A" {
 		t.Fatalf("grouped: %+v", es)
 	}
 	// They flicker off and back within alarmClearAfter: nothing.

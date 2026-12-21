@@ -115,7 +115,13 @@ func Validate(ch config.NotifyChannel) error {
 	case "discord", "slack":
 		return needURL("a webhook URL")
 	case "webhook":
-		return needURL("a URL")
+		if err := needURL("a URL"); err != nil {
+			return err
+		}
+		if !ch.PrivateAllowed() {
+			return CheckPublicURL(ch.URL)
+		}
+		return nil
 	case "ntfy":
 		return needURL("a topic URL")
 	case "gotify":
@@ -142,7 +148,7 @@ func Validate(ch config.NotifyChannel) error {
 			return errors.New("Email needs a port between 1 and 65535")
 		}
 		if sm.Security != "" && sm.Security != "starttls" && sm.Security != "tls" && sm.Security != "none" {
-			return errors.New("Email security must be starttls, tls or none")
+			return errors.New("Choose STARTTLS, TLS or None under Security.")
 		}
 		if err := checkSignIn(sm); err != nil {
 			return err
@@ -159,7 +165,7 @@ func Validate(ch config.NotifyChannel) error {
 // ---- HTTP plumbing ----
 
 var (
-	client = &http.Client{Timeout: 10 * time.Second}
+	client = &http.Client{Timeout: 10 * time.Second, CheckRedirect: sameRequestOnly}
 	// retryDefault is the wait before the one retry when the service sent no
 	// Retry-After.
 	retryDefault = 2 * time.Second
@@ -175,15 +181,37 @@ type reply struct {
 	body   []byte
 }
 
+// sameRequestOnly follows a 307 or 308, which repeat the same POST at the new
+// address. On a 301, 302 or 303 Go would send it again as a GET with no body,
+// which many servers answer with 200 although nothing was delivered, so the
+// redirect itself is returned and check reports it.
+func sameRequestOnly(req *http.Request, via []*http.Request) error {
+	if req.Response != nil {
+		switch req.Response.StatusCode {
+		case http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		default:
+			return http.ErrUseLastResponse
+		}
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
+}
+
 // do sends the request build makes. A 429 or 5xx gets one retry after
 // Retry-After (at most 30 s). The body of a reply is capped.
 func do(ctx context.Context, svc string, build func() (*http.Request, error)) (reply, error) {
+	return doWith(client, ctx, svc, build)
+}
+
+func doWith(c *http.Client, ctx context.Context, svc string, build func() (*http.Request, error)) (reply, error) {
 	for attempt := 0; ; attempt++ {
 		req, err := build()
 		if err != nil {
 			return reply{}, err
 		}
-		resp, err := client.Do(req.WithContext(ctx))
+		resp, err := c.Do(req.WithContext(ctx))
 		if err != nil {
 			return reply{}, netErr(svc, err)
 		}
@@ -238,6 +266,8 @@ func check(svc, cred string, r reply) error {
 		return fmt.Errorf("%s refused the %s", svc, cred)
 	case r.status == 404:
 		return fmt.Errorf("%s could not find that address (404). Check the URL", svc)
+	case r.status == 301 || r.status == 302 || r.status == 303:
+		return fmt.Errorf("%s moved to a new address (HTTP %d). Use the address it redirects to", svc, r.status)
 	case r.status == 429:
 		return fmt.Errorf("%s is limiting how often the Bridge may send. Try again in a minute", svc)
 	case r.status >= 500:
@@ -443,7 +473,7 @@ var ntfyTags = map[events.Kind]string{
 
 func sendNtfy(ctx context.Context, ch config.NotifyChannel, m Message) error {
 	prio := "default"
-	if m.Event.Kind.Loud() {
+	if m.Event.Loud() {
 		prio = "high"
 	} else if m.Event.Kind.Silent() {
 		prio = "low"
@@ -497,7 +527,7 @@ func sendPushover(ctx context.Context, ch config.NotifyChannel, m Message) error
 	if m.Event.Time.IsZero() {
 		delete(fields, "timestamp")
 	}
-	if m.Event.Kind.Loud() {
+	if m.Event.Loud() {
 		fields["priority"] = "1"
 	} else if m.Event.Kind.Silent() {
 		fields["priority"] = "-1" // no sound or vibration
@@ -541,7 +571,7 @@ func sendPushover(ctx context.Context, ch config.NotifyChannel, m Message) error
 
 func sendGotify(ctx context.Context, ch config.NotifyChannel, m Message) error {
 	prio := 5
-	if m.Event.Kind.Loud() {
+	if m.Event.Loud() {
 		prio = 8
 	} else if m.Event.Kind.Silent() {
 		prio = 2 // Gotify's Android app shows 1-3 without a sound
@@ -618,7 +648,11 @@ func sendWebhook(ctx context.Context, ch config.NotifyChannel, m Message) error 
 	if m.Snapshot != nil {
 		p.Snapshot = base64.StdEncoding.EncodeToString(m.Snapshot)
 	}
-	r, err := do(ctx, "The webhook", func() (*http.Request, error) { return jsonReq("POST", ch.URL, p) })
+	c := client
+	if !ch.PrivateAllowed() {
+		c = publicClient
+	}
+	r, err := doWith(c, ctx, "The webhook", func() (*http.Request, error) { return jsonReq("POST", ch.URL, p) })
 	if err != nil {
 		return err
 	}

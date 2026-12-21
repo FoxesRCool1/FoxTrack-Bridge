@@ -9,7 +9,7 @@
 
 <h1>FoxTrack Bridge</h1>
 
-<p><strong>All your 3D printers on one dashboard.</strong></p>
+<p><strong>What it does</strong></p>
 
 <p>FoxTrack Bridge is a local dashboard for your printers, and it needs no account. It shows Bambu Lab, Klipper, OctoPrint and PrusaLink printers side by side, with live cameras, phone alerts, a print queue, timelapses and print costs. It is free and open source, and it runs on a computer on your own network.</p>
 
@@ -59,9 +59,9 @@
 - **Control from the dashboard.** Pause, resume, stop, temperatures, fans, speed, the light, skip a failed part, and start a file on the printer.
 - **A print queue.** Line up the next files and start each one when you have cleared the bed.
 - **Alerts on your phone.** Discord, Slack, Telegram, ntfy, Pushover, Gotify, email or any webhook, with a camera picture.
-- **History that adds up.** Every print with its time, filament, energy, cost and your notes, exportable as CSV.
+- **Print history.** Every print with its time, filament, energy, cost and your notes, exportable as CSV.
 - **Share a printer.** Send someone a read-only link to watch a print, with no access to anything else.
-- **Yours to keep.** Used on its own, it needs no account, subscription or cloud. Settings are backed up every day and can be moved to another machine in one file (passwords and access codes stay out of it).
+- **Your data.** Used on its own, it needs no account, subscription or cloud. Settings are backed up every day and can be moved to another machine in one file (passwords and access codes stay out of it).
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -69,7 +69,7 @@
 
 ## ℹ️ About
 
-Most printer software only talks to one brand. If you run a Bambu next to a Voron and a Prusa, you end up with three apps, three sets of alerts and no single place to see what is printing. FoxTrack Bridge puts them in one dashboard that you host yourself. It needs no account or subscription, and nothing leaves your network unless you connect a service such as Discord or Home Assistant.
+Most printer software only talks to one brand. If you run a Bambu next to a Voron and a Prusa, you end up with three apps, three sets of alerts and no single place to see what is printing. FoxTrack Bridge puts them in one dashboard that you host yourself. It needs no account or subscription, and apart from a check for new versions on GitHub, nothing leaves your network unless you connect a service such as Discord or FoxTrack.
 
 ### How it fits together
 
@@ -122,7 +122,7 @@ Reminders come due after hours of printing, counted from each printer's history:
 </td>
 <td width="50%" valign="top">
 <img src="docs/images/command-menu.png" alt="The command menu opened with Ctrl+K over the dashboard">
-<h3>Fast to drive</h3>
+<h3>Keyboard shortcuts</h3>
 Press Ctrl+K (or ⌘K) to jump to any printer or setting, or to pause every printing printer at once. Press <code>?</code> for keyboard shortcuts. The dashboard speaks English, Deutsch, Español, Français, Italiano, Nederlands and Português.
 </td>
 </tr>
@@ -145,13 +145,13 @@ It also does:
 - **Print queue.** Add files that are already on the printer from **Start a print**, reorder them on the printer's card, and press **Start next** once the bed is clear. The Bridge never starts a queued print by itself.
 - **Timelapses.** A picture every few seconds while a printer prints, turned into a video when the print ends. Videos stay on your machine.
 - **Skip objects.** Drop a failed part from the plate while the rest keeps printing.
-- **Filament.** Set the material and colour of AMS, AMS HT and external spool slots on Bambu Lab printers in LAN mode, and track spools with Spoolman.
+- **Filament.** Set the material and color of AMS, AMS HT and external spool slots on Bambu Lab printers in LAN mode, and track spools with Spoolman.
 - **Alarms in plain words.** Bambu HMS codes with their description and a wiki link, Klipper shutdowns, PrusaLink and OctoPrint errors. A wrong access code or a printer that refuses control is explained on its card.
 - **Smart plugs.** Shelly, Tasmota, TP-Link Kasa and Tapo, Tuya / Smart Life, Meross, Sonoff, ESPHome, myStrom, WiZ, or any switch in Home Assistant: see the watts, switch the printer off, or have the Bridge turn it off once a finished print has cooled.
 - **Home Assistant and Grafana.** Each printer as its own device over MQTT, and Prometheus metrics.
 - **An optional dashboard password and API tokens.**
 - **An experimental assistant** that can tell you why a printer is offline or how a print looks, and can watch the camera for failed prints, using an AI provider you choose.
-- **Automatic updates**, a tray app on Windows and macOS, and a headless mode for servers and Raspberry Pi.
+- **Automatic updates** (on by default for new installs, switchable in Settings), a tray app on Windows and macOS that starts hidden at login, and a headless mode for servers and Raspberry Pi.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -166,7 +166,7 @@ It also does:
 | **Klipper** (Moonraker) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ ⁴ | ✓ |
 | **OctoPrint** | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ |
 | **PrusaLink** (MK4, XL, MINI, Core One) | ✓ | ⁵ | ✓ | | | | ✓ |
-| **Home Assistant** (read-only) | ✓ | | | | | | ✓ |
+| **Home Assistant** (read-only) | ✓ | | | | | | |
 
 <sub>¹ X1, H2 and P2S need ffmpeg. ² Needs Developer Mode. ³ When the printer is on the same network. ⁴ Needs <code>[exclude_object]</code>. ⁵ A separate webcam URL.</sub>
 
@@ -176,7 +176,7 @@ It also does:
 
 ## 🚀 Quick start
 
-**Windows and macOS.** Download the file from the [latest release](https://github.com/FoxesRCool1/FoxTrack-Bridge/releases/latest) and run it. The dashboard opens in your browser and an icon appears in the tray. Tick **Start at Login** in the tray menu to keep it running.
+**Windows and macOS.** Download the file from the [latest release](https://github.com/FoxesRCool1/FoxTrack-Bridge/releases/latest) and run it. On Windows, if SmartScreen appears: **More info**, then **Run anyway**. On macOS, move the app to Applications first; if macOS blocks it: **System Settings > Privacy & Security > Open Anyway**. The dashboard opens in your browser and an icon appears in the tray. Choose **Enable: Start at Login** in the tray menu to keep it running.
 
 **Linux.** Install it for your user, with a systemd service that starts at login:
 
@@ -191,7 +191,27 @@ docker compose up -d
 docker compose logs foxtrack-bridge   # shows the dashboard address
 ```
 
+Docker Desktop on Windows or macOS: host networking does not reach your network the way it does on Linux, so use the published port instead: remove `network_mode: host` from the compose file, add `ports: ["8080:8080"]`, and add printers by address.
+
 Then open the dashboard. The welcome screen looks for printers on your network: click **Add** next to yours and enter its access code (Bambu Lab) or API key. The Bridge tests the connection before saving and tells you what to fix if it can't sign in.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<a id="two-bridges"></a>
+
+### Running two Bridges / choosing the data folder
+
+The Bridge keeps its printers, settings and history in one data folder. Two Bridges on the same computer (for example one for a workshop and one for a lab) each need their own folder and their own port:
+
+```bash
+foxtrack-bridge --data-dir ~/bridge-lab --port 8081
+```
+
+- **Data folder:** `--data-dir <folder>` or the environment variable `FOXTRACK_BRIDGE_DATA_DIR`. The flag wins if both are set. It also applies to `--reset-password`. Without either, the Bridge uses its usual folder.
+- **Port:** `--port <number>` or the environment variable `FOXTRACK_BRIDGE_PORT` (1 to 65535, default 8080). The flag wins if both are set. If you see "Port is already in use", another program has that port: close it, or pick a different port this way.
+- **One Bridge per folder:** the Bridge locks its folder with a `bridge.lock` file (it also holds the Bridge's process id and port). Starting a second Bridge on the same folder just opens the dashboard of the one that is already running. If that one is not answering, the second says which folder is taken and exits.
+- **After an update or a reboot:** an automatic update restarts the Bridge with the same `--data-dir` and `--port`. **Start at Login** (tray menu) writes both flags into the login entry, and each data folder gets its own entry, so two Bridges both come back. An entry that is already on is brought up to date (program, folder and port) the next time that Bridge starts. For a systemd service or Docker, set the flags or variables in the unit or container.
+- **If the Bridge cannot start:** when it cannot read the config, it stays open and shows the reason in the dashboard address and in the tray icon's tooltip, and saves it with the time in `startup-error.txt` in the data folder. The file is removed after the next clean start. Your printers are not touched.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -208,7 +228,21 @@ Then open the dashboard. The welcome screen looks for printers on your network: 
 | Linux ARM64 (Pi 3 or later, Pi Zero 2 W) | `FoxTrack-Bridge-Linux-ARM64` | Headless |
 | Linux ARM32 (ARMv7 or later) | `FoxTrack-Bridge-Linux-ARM32` | Headless |
 
-Each release has a `checksums.txt`. Check a download with `grep <file> checksums.txt | sha256sum -c -` (on macOS, `shasum -a 256 -c -`).
+Each release has a `checksums.txt`. Check a download by looking up its exact line (the Linux file name is also the start of the ARM ones, so match to the end of the line):
+
+```bash
+grep " FoxTrack-Bridge-Linux$" checksums.txt | sha256sum -c -     # macOS: shasum -a 256 -c -
+```
+
+On Windows, compare this with the line in `checksums.txt`:
+
+```powershell
+(Get-FileHash .\FoxTrack-Bridge-Windows.exe -Algorithm SHA256).Hash
+```
+
+**Start at login.** A new install turns **Start at Login** on once and opens the dashboard once; after that the Bridge starts hidden in the tray and never opens a browser by itself. Use **Open Dashboard** in the tray. Existing installs keep their setting. On macOS, move the app to Applications before turning it on. On Windows, if other devices cannot reach the dashboard, allow FoxTrack Bridge through the firewall, and make sure your network is not set to **Public** (Settings, Network, Properties, Private network).
+
+**Linux binary.** `FoxTrack-Bridge-Linux` is statically linked and runs on older distributions.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -221,7 +255,7 @@ Each release has a `checksums.txt`. Check a download with `grep <file> checksums
 
 1. On the printer, turn on **LAN Only Mode** in the network settings. The access code is shown there.
 2. Turn on **Developer Mode** (next to LAN Only Mode on 2025 firmware and later, under About on older firmware). Pause, stop, printing files and skipping objects need it.
-3. In the dashboard, choose **Bambu Lab (LAN mode)** and enter the IP address, serial number and access code.
+3. In the dashboard, choose **Bambu Lab, on your network (LAN)** and enter the IP address, serial number and access code.
 
 The A1 and P1 series send camera pictures the Bridge reads directly. The X1, H2 and P2S series stream over RTSP, which needs [ffmpeg](https://ffmpeg.org) (`sudo apt install ffmpeg`, `brew install ffmpeg` or `winget install ffmpeg`; the Docker image already has it). Restart the Bridge after installing it, or set `FOXTRACK_BRIDGE_FFMPEG` to its full path. Liveview must be on in the printer's settings.
 
@@ -232,11 +266,11 @@ Printers that aren't in LAN mode can be added through your Bambu account. See **
 <details>
 <summary><b>Klipper, OctoPrint and PrusaLink</b></summary>
 
-**Klipper:** choose **Klipper / Moonraker** and enter the Moonraker address, usually `http://192.168.x.x:7125`. Add the API key if Moonraker has authentication turned on.
+**Klipper:** choose **Klipper / Moonraker** and enter the Moonraker URL, usually `http://192.168.x.x:7125`. Add the API key if Moonraker has authentication turned on.
 
-**OctoPrint:** create an API key under **Settings > Application Keys** (or copy the global key under **Settings > API**). Choose **OctoPrint** and enter the address, for example `http://octopi.local`, and the key. The webcam is read from OctoPrint's own settings.
+**OctoPrint:** create an API key under **Settings > Application Keys** (or copy the global key under **Settings > API**). Choose **OctoPrint** and enter the OctoPrint URL, for example `http://octopi.local`, and the key. The webcam is read from OctoPrint's own settings.
 
-**PrusaLink:** turn on PrusaLink in the printer's network settings. Choose **Prusa (PrusaLink)** and enter the printer's address and the API key from its PrusaLink screen. Only API key sign-in is supported (not HTTP Digest), there is no fan control, and the dashboard cannot start a file that is on the printer. A print sent from FoxTrack must be a plain `.gcode` file (not `.bgcode`). PrusaLink has no camera stream, so enter a separate webcam URL if you have one.
+**PrusaLink:** turn on PrusaLink in the printer's network settings. Choose **Prusa (PrusaLink)** and enter the PrusaLink URL and the API key from its PrusaLink screen. Only API key sign-in is supported (not HTTP Digest), there is no fan control, and the dashboard cannot start a file that is on the printer. A print sent from FoxTrack must be a plain `.gcode` file (not `.bgcode`). PrusaLink has no camera stream, so enter a separate webcam URL if you have one.
 
 The network scan finds Klipper, OctoPrint and PrusaLink on your local /24 subnet. Printers on another subnet or VLAN can be added by address.
 
@@ -321,7 +355,7 @@ Click the pencil on a printer's card, scroll to **Smart plug**, choose the type,
 <details>
 <summary><b>Notifications</b></summary>
 
-Add channels under **Settings > Notifications**. Each one picks its printers and its events: print started, almost done, paused, resumed, finished, failed, cancelled, a failure spotted by the camera watch, printer alarm (and alarm cleared), offline, back online and maintenance due. A channel can attach a camera picture. **Send test** checks a channel before you save it. During quiet hours only failures and errors are sent.
+Add channels under **Settings > Notifications**. Each one picks its printers and its events: print started, almost done, paused, resumed, finished, failed, canceled, a failure spotted by the camera watch, printer alarm (and alarm cleared), offline, back online and maintenance due. A channel can attach a camera picture. **Send test** checks a channel before you save it. During quiet hours only failures and errors are sent.
 
 **Almost done** is off until you tick it on a channel. It is sent once per print when the time left drops to the minutes set under **Almost-done alert** (10 by default), and only past the halfway point, so an early estimate can't trigger it.
 
@@ -350,9 +384,9 @@ Turn on **Settings > Timelapse** to take a picture every few seconds while a pri
 <details>
 <summary><b>Home Assistant, Prometheus and scripts</b></summary>
 
-**Settings > MQTT (Home Assistant)** connects the Bridge to your MQTT broker (the Mosquitto add-on works). With discovery on, each printer appears under **Settings > Devices & services > MQTT** with its status, progress, temperatures, time left and pause, resume, stop and light buttons. State is published to `foxtrack_bridge/<printer id>/state` and events to `foxtrack_bridge/<printer id>/event`, so any MQTT client can use them.
+**Settings > Advanced > MQTT (Home Assistant)** connects the Bridge to your MQTT broker (the Mosquitto add-on works). With discovery on, each printer appears in Home Assistant under **Settings > Devices & services > MQTT** with its status, progress, temperatures, time left and pause, resume, stop and light buttons. State is published to `foxtrack_bridge/<printer id>/state` and events to `foxtrack_bridge/<printer id>/event`, so any MQTT client can use them.
 
-**Settings > Prometheus** turns on `/metrics`: printer up, printing, progress, temperatures, time left, alarms, job counts, print time and energy. With a dashboard password set, create an API token and send it as a bearer token:
+**Settings > Advanced > Prometheus** turns on `/metrics`: printer up, printing, progress, temperatures, time left, alarms, job counts, print time and energy. With a dashboard password set, create an API token and send it as a bearer token:
 
 ```yaml
 scrape_configs:
@@ -363,10 +397,11 @@ scrape_configs:
       credentials: ftk_your_token
 ```
 
-**Your own scripts.** Two read-only endpoints return JSON. With a dashboard password set, send an API token (**Settings > Security**) as `Authorization: Bearer ftk_...`, as above; with none, no header is needed.
+**Your own scripts.** Two read-only endpoints return JSON. With a dashboard password set, send an API token (**Settings > Security and sharing**) as `Authorization: Bearer ftk_...`, as above; with none, no header is needed.
 
 - `GET /api/printers` lists your printers as an array: `id`, `name`, the address or serial, `connection` and so on. Access codes, API keys and tokens are never returned: `lan_code_set` and `api_key_set` only say whether one is saved.
 - `GET /api/history/<printer name>` returns `{"records": [...]}`, the print history of that printer (percent-encode the name, and a renamed printer keeps its older records). Each record has `printer_name`, `file_name`, `start_time` and `end_time` (Unix seconds), `duration` (seconds), `result` (`finished`, `cancelled` or `error`), `nozzle_temp` and `bed_temp`, plus `percent_at_end`, `filament_mm`, `filaments`, `energy_wh`, `temp_samples` and `note` when known. A printer with no history gives an empty list.
+- The Bridge sends each printer's current name to FoxTrack as the `X-Printer-Legacy-Id` header, so FoxTrack can re-key a printer it already has under that name. The header is blank when the name is longer than 128 bytes.
 
 ```bash
 curl -H "Authorization: Bearer ftk_your_token" http://192.168.1.20:8080/api/printers
@@ -375,21 +410,27 @@ curl -H "Authorization: Bearer ftk_your_token" "http://192.168.1.20:8080/api/his
 
 </details>
 
+<a name="forgot-password"></a>
+
 <details>
 <summary><b>Password, API tokens and share links</b></summary>
 
-Out of the box, anyone on your network can open the dashboard and control your printers, as with most printer interfaces. Set a password under **Settings > Security** and every page and API call then needs a signed-in browser or an API token (`Authorization: Bearer ftk_...`). Passwords are stored as salted PBKDF2 hashes and tokens as SHA-256 hashes. After five wrong passwords, sign-in slows down.
+Out of the box, anyone on your network can open the dashboard and control your printers, as with most printer interfaces. Set a password under **Settings > Security and sharing** and every page and API call then needs a signed-in browser or an API token (`Authorization: Bearer ftk_...`). Passwords are stored as salted PBKDF2 hashes and tokens as SHA-256 hashes. After five wrong passwords, sign-in slows down.
 
-**Share links**, on the same page, give one person a read-only view of one printer: its progress, time left, temperatures and, if you tick **Show the camera**, a camera picture that refreshes every 10 seconds. The link works without the password, for anyone who can reach the Bridge's address, and shows nothing else: no controls, no other printers, no addresses or codes. Like API tokens, a link is shown once when you make it and only its hash is stored. **Revoke** stops it at once, and removing the printer stops it too.
+**Share links**, on the same page, give one person a read-only view of one printer: its progress, time left, temperatures and, if you tick **Show the camera**, a camera picture that refreshes every 10 seconds. The link works without the password, for anyone who can reach the Bridge's address, and shows nothing else: no controls, no other printers, no addresses or codes. Like API tokens, a link is shown once when you make it and only its hash is stored. **Revoke** stops it at once, and removing the printer stops it too. New links stop working after 7 days unless you pick another time (links made on an older version never expire).
 
-To reset a forgotten password, stop the Bridge, run it once with `--reset-password`, then start it again. API tokens are kept. On Windows and macOS, quit from the tray first and run it from a terminal. With Docker: `docker compose stop`, `docker compose run --rm foxtrack-bridge --reset-password`, `docker compose up -d`.
+API tokens need a password first, and a new token is **read** by default: it can read data and `/metrics` (put this one in Prometheus), but cannot change anything or touch the security settings. Make a **full** token only for something that must control printers. **Sign out everywhere** ends every signed-in browser, including 30-day "remember me" ones.
+
+If you put the Bridge behind a tunnel or reverse proxy, expose only `/share/` (and `/i18n/`, `/fonts/`), never the whole dashboard.
+
+To reset a forgotten password, stop the Bridge, run it once with `--reset-password`, then start it again. API tokens are removed with it. On Windows and macOS, quit from the tray first and run it from a terminal. The result is also saved to `reset-password-result.txt` in the settings folder, and on Windows it appears in a message box, because that build has no console. With Docker: `docker compose stop`, `docker compose run --rm foxtrack-bridge --reset-password`, `docker compose up -d`.
 
 </details>
 
 <details>
 <summary><b>Bambu Cloud (experimental)</b></summary>
 
-Bambu printers that aren't in LAN mode can be added through your Bambu account. Open **Settings > Bambu Cloud**, sign in with your Bambu email and password, and enter the code Bambu emails you. Then add a printer of type **Bambu Lab (cloud, experimental)** and pick it from the list.
+Bambu printers that aren't in LAN mode can be added through your Bambu account. Open **Settings > Advanced > Bambu Cloud**, sign in with your Bambu email and password, and enter the code Bambu emails you. Then add a printer of type **Bambu Lab, through Bambu Cloud (experimental)** and pick it from the list.
 
 Status, temperatures, progress, AMS, the light and smart plugs work. The camera works when the printer is on the same network as the Bridge. Pause, stop, speed, fan and G-code don't: Bambu's 2025 and later firmware rejects every command except the light from third-party software, so those buttons are hidden.
 
@@ -402,7 +443,7 @@ Bambu bans accounts for 24 hours to 7 days when it sees too many connections, so
 
 The assistant (the sparkle button in the top bar) answers questions about your printers from live status, print history and the Bridge log. It walks you through adding a printer, works out why a printer won't connect, and can look at a camera picture to spot a warped or detached print.
 
-It is off until you add an AI provider under **Settings > Assistant**, and you pay that provider. Anything that speaks the OpenAI chat completions API works: OpenAI, Google Gemini, Anthropic, a custom endpoint, or a local server such as Ollama (`http://localhost:11434/v1`). Requests go straight from the Bridge to the provider, and conversations are not saved.
+It is off until you add an AI provider under **Settings > Advanced > Assistant**, and you pay that provider. Anything that speaks the OpenAI chat completions API works: OpenAI, Google Gemini, Anthropic, a custom endpoint, or a local server such as Ollama (`http://localhost:11434/v1`). Requests go straight from the Bridge to the provider, and conversations are not saved.
 
 The assistant can only read. It can't change printers, control prints or change settings, and it says when it doesn't know. Access codes, API keys and tokens are removed from log lines before it sees them. Camera access is a separate switch, off by default; with a cloud provider it sends pictures of your printer to that provider. Without a dashboard password, anyone on your network can use the assistant and spend credit on your key.
 
@@ -415,7 +456,7 @@ The assistant can only read. It can't change printers, control prints or change 
 
 **Settings > General > Back up and restore** downloads your printers and settings as one file, and restores them from it. The file holds no passwords, tokens or keys: not your FoxTrack tokens, printer access codes, plug, notification or MQTT secrets, dashboard password, API tokens, linked Bambu account or assistant key. Share links are not in it either. A restore never changes the dashboard password, API tokens, share links and Bambu account, and keeps the access codes, tokens and keys already saved for the same printers, channels and broker (the assistant key only when the backup uses the same AI provider). On a new machine, enter them again. With no dashboard password set, backup and restore work only on the computer the Bridge runs on; from another device, set a password first. Before a restore, the current settings are saved next to `config.json` as `config.json.before-import-<date>`.
 
-The Bridge also keeps a daily copy of `config.json` and `history.json` in a `backups` folder next to them, and keeps the last 7 of each. **Restore from file** accepts those copies too.
+The Bridge also keeps a daily copy of `config.json` and the print history in a `backups` folder next to them, and keeps the last 7 of each; **Settings > General > Backups** lists them with a Restore button. **Restore from file** accepts a backup file or a `config.json` copy. To move print history, copy `history.jsonl` (and any `history-archive-*.jsonl` files) to the new computer while the Bridge is stopped.
 
 </details>
 
@@ -426,7 +467,7 @@ Keep the binary somewhere your own account can write to, so automatic updates wo
 
 ```bash
 mkdir -p ~/.local/bin
-mv FoxTrack-Bridge-Linux-ARM64 ~/.local/bin/foxtrack-bridge
+mv FoxTrack-Bridge-Linux ~/.local/bin/foxtrack-bridge   # ARM: FoxTrack-Bridge-Linux-ARM64 or -ARM32
 chmod +x ~/.local/bin/foxtrack-bridge
 ```
 
@@ -440,11 +481,14 @@ systemctl --user enable --now foxtrack-bridge
 loginctl enable-linger "$(whoami)"   # keep it running after you log out
 ```
 
+`linux/install.sh` runs the `enable-linger` step for you and says whether it worked. `linux/install.sh --system` installs the system service below for your user instead.
+
 As a system service under a dedicated account:
 
 ```bash
-sudo cp FoxTrack-Bridge-Linux-ARM64 /usr/local/bin/foxtrack-bridge
-sudo cp linux/foxtrack-bridge@.service /etc/systemd/system/
+sudo cp FoxTrack-Bridge-Linux /usr/local/bin/foxtrack-bridge   # ARM: FoxTrack-Bridge-Linux-ARM64 or -ARM32
+sudo curl -fsSL -o /etc/systemd/system/foxtrack-bridge@.service \
+  https://raw.githubusercontent.com/FoxesRCool1/FoxTrack-Bridge/main/linux/foxtrack-bridge@.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now foxtrack-bridge@<username>
 ```
@@ -458,7 +502,7 @@ To reach the dashboard from another device, open the port in your firewall (`sud
 <details>
 <summary><b>Docker details</b></summary>
 
-The compose file runs `ghcr.io/foxesrcool1/foxtrack-bridge` with `network_mode: host`, because Bambu discovery relies on SSDP broadcasts that don't cross Docker's default network. With host networking `ports:` is ignored, so set `FOXTRACK_BRIDGE_PORT` to change the port. On Docker Desktop (Windows, macOS), add printers by address if discovery finds nothing. Settings and history live in the `foxtrack-bridge-data` volume.
+The compose file runs `ghcr.io/foxesrcool1/foxtrack-bridge` with `network_mode: host`, because Bambu discovery relies on SSDP broadcasts that don't cross Docker's default network. With host networking `ports:` is ignored, so set `FOXTRACK_BRIDGE_PORT` to change the port. On Docker Desktop (Windows, macOS) host networking does not reach your LAN: publish the port instead (`ports: ["8080:8080"]`, without `network_mode: host`) and add printers by address. Images are built for amd64, arm64 and armv7. Settings and history live in the `foxtrack-bridge-data` volume.
 
 The Bridge can't update itself inside Docker; run `docker compose pull && docker compose up -d`. [docs/docker.md](docs/docker.md) covers building your own image.
 
@@ -469,9 +513,9 @@ To open the dashboard through a reverse proxy on your own domain, see [Behind a 
 <details>
 <summary><b>Settings files and port</b></summary>
 
-`config.json`, `history.json` and `queue.json` live in `~/.config/FoxTrack-Bridge/` on Linux (or `$XDG_CONFIG_HOME/FoxTrack-Bridge`), `~/Library/Application Support/FoxTrack-Bridge/` on macOS and `%AppData%\FoxTrack-Bridge\` on Windows, with the daily copies in `backups/` next to them. If a file is damaged, the Bridge keeps it as `<name>.corrupt-<timestamp>` and starts fresh. It never deletes it.
+`config.json`, `history.jsonl` and `queue.json` live in `~/.config/FoxTrack-Bridge/` on Linux (or `$XDG_CONFIG_HOME/FoxTrack-Bridge`), `~/Library/Application Support/FoxTrack-Bridge/` on macOS and `%AppData%\FoxTrack-Bridge\` on Windows, with the daily copies in `backups/` next to them. If `config.json` is damaged, the Bridge keeps it as `config.json.corrupt-<timestamp>`, restores the newest backup that has printers, and says so on the dashboard. `history.json`, the file older versions wrote, is kept unchanged so going back a version still shows your history. The Bridge never deletes these files.
 
-The Bridge listens on port 8080. Change it with `--port 9000` or `FOXTRACK_BRIDGE_PORT=9000`; the flag wins if both are set. On Klipper machines 8080 is also the usual webcam port for Mainsail and Fluidd, so move one of them.
+The Bridge listens on port 8080. Change it with `--port 9000` or `FOXTRACK_BRIDGE_PORT=9000`; the flag wins if both are set. If the port is taken, the Bridge stops and says so. On Klipper machines 8080 is also the usual webcam port for Mainsail and Fluidd, so move one of them.
 
 </details>
 
@@ -542,6 +586,19 @@ Something missing? [Open an issue](https://github.com/FoxesRCool1/FoxTrack-Bridg
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 <a id="contributing"></a>
+
+## 🧹 Uninstall
+
+Nothing is ever deleted for you: the settings folder is renamed (`<folder>.removed-<date>`) so you can bring it back.
+
+- **Windows:** tray icon, **Remove start-at-login and quit**; then delete `FoxTrack-Bridge-Windows.exe`. To set the settings folder (`%AppData%\FoxTrack-Bridge`) aside too, quit the Bridge and run `FoxTrack-Bridge-Windows.exe --uninstall --purge`. That build has no console, so it prints nothing.
+- **macOS:** tray icon, **Remove start-at-login and quit**; then drag the app to the Trash. Optional: `"/Applications/FoxTrack Bridge.app/Contents/MacOS/foxtrack-bridge" --uninstall --purge` renames `~/Library/Application Support/FoxTrack-Bridge`.
+- **Linux and Raspberry Pi:** `linux/install.sh --uninstall` removes the binary, service, drop-in and (if installed) the system service, and reloads systemd. With a manual install, run `foxtrack-bridge --uninstall` (add `--purge` to rename the settings folder without asking) and delete the binary. The cache (timelapse videos, print files) is under `~/.cache/FoxTrack Bridge`.
+- **Docker:** `docker compose down`; add `-v` only if you also want the data volume gone.
+
+Last step: revoke this Bridge's token in FoxTrack under Settings, Integrations, FoxTrack Bridge.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## 🤝 Contributing
 

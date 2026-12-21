@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"foxtrack-bridge/plug"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"time"
 
 	"foxtrack-bridge/config"
@@ -162,6 +164,19 @@ func pollBridgeCommandsUntil(stop <-chan struct{}) {
 // poll loop (ackWithRetry waits up to 3 minutes).
 func startQuickCommand(apiKey string, cmd bridgeCommand) {
 	if printJobs.hasSeen(cmd.ID) {
+		// Ran already. If its result never reached FoxTrack (a restart or an
+		// outage in the middle of the ack), report the stored result again.
+		if res, ok := printJobs.storedResult(cmd.ID); ok && printJobs.claimPost(cmd.ID) {
+			jobs := printJobs
+			jobs.begin()
+			go func() {
+				defer jobs.end()
+				defer jobs.releasePost(cmd.ID)
+				if postResultForLifetime(apiKey, cmd, res, cmd.ExternalID) {
+					jobs.clearResult(cmd.ID)
+				}
+			}()
+		}
 		return
 	}
 	execErr := executeBridgeCommand(cmd)
@@ -178,12 +193,18 @@ func startQuickCommand(apiKey string, cmd bridgeCommand) {
 	} else {
 		log.Printf("[bridge-commands] %s %s/%s done", cmd.ID, cmd.ExternalID, cmd.Command)
 	}
-	printJobs.wg.Add(1)
+	printJobs.setResult(cmd.ID, result)
+	printJobs.claimPost(cmd.ID)
+	jobs := printJobs
+	jobs.begin()
 	go func() {
-		defer printJobs.wg.Done()
-		ackWithRetry(apiKey, result, func(format string, a ...interface{}) {
+		defer jobs.end()
+		defer jobs.releasePost(cmd.ID)
+		if ackWithRetry(apiKey, result, func(format string, a ...interface{}) {
 			log.Printf("[bridge-commands] %s %s/%s: %s", cmd.ID, cmd.ExternalID, cmd.Command, fmt.Sprintf(format, a...))
-		})
+		}) {
+			jobs.clearResult(cmd.ID)
+		}
 	}()
 }
 
@@ -225,6 +246,46 @@ func fetchBridgeCommands(apiKey string) (bridgeCommandsReply, error) {
 		return bridgeCommandsReply{}, err
 	}
 	return reply, nil
+}
+
+// checkFoxTrackLink is the Settings "Connected to FoxTrack" check (contract
+// C1). It sends GET bridge-commands?check=1, which claims, leases and fails no
+// command, and it never calls the plain GET. Whatever a 2xx body holds is
+// discarded: a server from before check mode answers with the pending command
+// list, and only the command poll may run, ack or record those. Errors keep
+// the meaning of the poll's (httpStatusError for a non-2xx).
+func checkFoxTrackLink(apiKey string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+
+	u, err := url.Parse(webhook.BridgeCommandsURLV2)
+	if err != nil {
+		return err
+	}
+	q := u.Query()
+	q.Set("check", "1")
+	u.RawQuery = q.Encode()
+	req, err := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("X-Bridge-Capabilities", bridgeCapabilities)
+	req.Header.Set("X-Bridge-Version", version.AppVersion)
+
+	resp, err := bridgeCommandsHTTPClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
+		webhook.NoteBridgeCommandsReply(resp.StatusCode, body)
+		return &httpStatusError{code: resp.StatusCode, body: body}
+	}
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	webhook.NoteBridgeCommandsReply(resp.StatusCode, nil)
+	return nil
 }
 
 func ackBridgeCommand(apiKey string, result bridgeCommandResult) error {
@@ -278,9 +339,9 @@ func startConsoleCommand(apiKey string, cmd bridgeCommand) {
 	if !acceptBridgeCommand(apiKey, cmd, p.Name) {
 		return
 	}
-	printJobs.wg.Add(1)
+	printJobs.begin()
 	go func() {
-		defer printJobs.wg.Done()
+		defer printJobs.end()
 		result := bridgeCommandResult{CommandID: cmd.ID, Status: "done"}
 		if err := executeBridgeCommand(cmd); err != nil {
 			result.Status = "failed"
@@ -318,6 +379,34 @@ func refuseHomeMidPrint(name, command string) error {
 	return nil
 }
 
+// errPrinterBusy answers a FoxTrack plug_off while the printer prints or is
+// paused. The text starts with the code FoxTrack knows it by, then a sentence
+// it can show as it is.
+var errPrinterBusy error = printerBusyError{}
+
+type printerBusyError struct{}
+
+func (printerBusyError) Error() string {
+	return "printer_busy: The printer is printing or paused, so the Bridge did not cut its power. Wait for the print to end, or turn the plug off anyway with force."
+}
+
+// Is lets code that tests for the plug guard's own refusal still match.
+func (printerBusyError) Is(target error) bool { return target == plug.ErrPrinting }
+
+// refusePlugOffMidPrint stops a plug_off from FoxTrack while the printer
+// reports anything but a settled state, unless args.force is true. A state the
+// printer does not report is left to the plug's own guard. The dashboard goes
+// straight to that guard and keeps its behaviour.
+func refusePlugOffMidPrint(name, command string, force bool) error {
+	if command != "plug_off" || force {
+		return nil
+	}
+	if s, ok := printerLiveState(name); ok && s != nil && !mqttpkg.Settled(s.Status) {
+		return errPrinterBusy
+	}
+	return nil
+}
+
 // executeBridgeCommand resolves external_id to a local printer and dispatches
 // the command directly to the appropriate driver, with no HTTP roundtrip through
 // the bridge's own server.
@@ -344,7 +433,11 @@ func executeBridgeCommand(cmd bridgeCommand) error {
 	}
 
 	if isPlugCommand(cmd.Command) {
-		return runPlugCommandForFoxTrack(matchedName, cmd.Command)
+		force, _ := cmd.Args["force"].(bool)
+		if err := refusePlugOffMidPrint(matchedName, cmd.Command, force); err != nil {
+			return err
+		}
+		return runPlugCommandForFoxTrack(matchedName, cmd.Command, force)
 	}
 	if err := refuseHomeMidPrint(matchedName, cmd.Command); err != nil {
 		return err

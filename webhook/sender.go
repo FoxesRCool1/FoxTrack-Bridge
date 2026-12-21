@@ -148,6 +148,7 @@ func ResetRelayHealth() {
 	relayProblems = map[string]*RelayProblem{}
 	relayDelivered = false
 	relayProblemMu.Unlock()
+	clearRelayPause()
 }
 
 // RelayDelivered reports whether FoxTrack has accepted at least one printer
@@ -216,6 +217,8 @@ func UseToken(token string) {
 	forgottenTokensMu.Lock()
 	delete(forgottenTokens, token)
 	forgottenTokensMu.Unlock()
+	// A token was saved: replay the history outbox if it was waiting on one.
+	ob.tokenSaved()
 }
 
 func tokenForgotten(token string) bool {
@@ -325,6 +328,7 @@ func NoteBridgeCommandsReply(status int, body []byte) {
 	if status < 200 || status >= 300 {
 		return
 	}
+	ob.accepted() // a refused token that works again resumes the relay and replays history
 	relayProblemMu.Lock()
 	defer relayProblemMu.Unlock()
 	if p := relayProblems[accountWide]; p != nil {
@@ -535,6 +539,9 @@ func scheduleRelayRetry(item retryItem) {
 // runRelayRetry retries a failed relay call. Items older than 5 minutes are
 // discarded, and so are items a newer delivered payload has replaced.
 func runRelayRetry(item retryItem) {
+	if isCurrentProject(item.webhookURL) && relayIsPaused(item.apiKey) {
+		return
+	}
 	if tokenForgotten(item.apiKey) {
 		log.Printf("[relay] retry dropped: the FoxTrack token was removed or replaced")
 		return
@@ -775,128 +782,9 @@ type HistoryFilament struct {
 	RemainEnd   int    `json:"remain_end"`
 }
 
-// historyRetryItem holds a failed SendHistory call awaiting retry.
-type historyRetryItem struct {
-	apiKey     string
-	historyURL string
-	payload    HistoryPayload
-	attempts   int
-	createdAt  time.Time
-}
-
-// A finished print is worth keeping through a long FoxTrack outage, so history
-// retries back off 2s, 8s, 32s... up to 10 minutes and last 24 hours. Vars so
-// tests can shrink them.
-var (
-	historyBackoffBase = 2 * time.Second
-	historyBackoffMax  = 10 * time.Minute
-	historyMaxAge      = 24 * time.Hour
-)
-
-// maxPendingRetries bounds each retry set (relay, history) so an endless
-// outage cannot grow memory without limit.
+// maxPendingRetries bounds the relay retry set so an endless outage cannot
+// grow memory without limit. (History retries live in the disk outbox.)
 const maxPendingRetries = 64
-
-var pendingHistoryRetries atomic.Int32
-
-// historyDelay is the wait before retry number attempts (1-based).
-func historyDelay(attempts int) time.Duration {
-	d := historyBackoffBase
-	for i := 1; i < attempts && d < historyBackoffMax; i++ {
-		d *= 4
-	}
-	if d > historyBackoffMax {
-		d = historyBackoffMax
-	}
-	return d
-}
-
-// scheduleHistoryRetry runs item after its backoff on its own timer. Items
-// older than historyMaxAge are discarded.
-// Retries live in memory only and do not survive a restart; persist
-// them to disk if losing a history post across a restart ever matters.
-func scheduleHistoryRetry(item historyRetryItem) {
-	if pendingHistoryRetries.Add(1) > maxPendingRetries {
-		pendingHistoryRetries.Add(-1)
-		log.Printf("[history-retry] queue full, dropping retry for %s", item.payload.PrinterName)
-		return
-	}
-	time.AfterFunc(historyDelay(item.attempts), func() {
-		pendingHistoryRetries.Add(-1)
-		runHistoryRetry(item)
-	})
-}
-
-func runHistoryRetry(item historyRetryItem) {
-	if tokenForgotten(item.apiKey) {
-		log.Printf("[history] retry dropped: the FoxTrack token was removed or replaced")
-		return
-	}
-	if time.Since(item.createdAt) > historyMaxAge {
-		log.Printf("[history-retry] giving up on payload for %s (created %s ago)",
-			item.payload.PrinterName, time.Since(item.createdAt).Round(time.Second))
-		return
-	}
-	err := doSendHistory(item.apiKey, item.historyURL, item.payload)
-	if err == nil {
-		return
-	}
-	if errors.Is(err, errNotRetryable) {
-		log.Printf("[history-retry] dropping payload for %s: %v", item.payload.PrinterName, err)
-		return
-	}
-	item.attempts++
-	scheduleHistoryRetry(item)
-}
-
-// doSendHistory performs the actual HTTP POST for a history payload.
-func doSendHistory(apiKey, historyURL string, p HistoryPayload) error {
-	body, err := json.Marshal(p)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequest("POST", historyURL, bytes.NewBuffer(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	resp, err := relayHTTPClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if msg := notePermanentReject(historyURL, resp.StatusCode, readCappedBody(resp.Body), p.Serial, p.PrinterName); msg != "" {
-			return fmt.Errorf("%w: %s", errNotRetryable, msg)
-		}
-		return fmt.Errorf("FoxTrack history endpoint returned HTTP %d", resp.StatusCode)
-	}
-	if msg := noteSkipped(historyURL, readCappedBody(resp.Body), p.Serial, p.PrinterName); msg != "" {
-		return fmt.Errorf("%w: %s", errNotRetryable, msg)
-	}
-	log.Printf("[history] sent %s for %s (%s)", p.Result, p.PrinterName, p.FileName)
-	return nil
-}
-
-// SendHistory posts a HistoryPayload to the FoxTrack bridge-history endpoint
-// and queues a retry with capped exponential backoff on failure.
-func SendHistory(apiKey, historyURL string, p HistoryPayload) {
-	if err := doSendHistory(apiKey, historyURL, p); err != nil {
-		if errors.Is(err, errNotRetryable) {
-			log.Printf("[history] %s: %v", p.PrinterName, err)
-			return
-		}
-		log.Printf("[history] send failed for %s: %v; queuing retry", p.PrinterName, err)
-		scheduleHistoryRetry(historyRetryItem{
-			apiKey:     apiKey,
-			historyURL: historyURL,
-			payload:    p,
-			attempts:   1,
-			createdAt:  time.Now(),
-		})
-	}
-}
 
 // doSendRelay performs the actual HTTP POST for a relay payload.
 func doSendRelay(apiKey, webhookURL, printerSerial, printerName string, p RelayPayload) error {
@@ -930,6 +818,9 @@ func doSendRelay(apiKey, webhookURL, printerSerial, printerName string, p RelayP
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if msg := notePermanentReject(webhookURL, resp.StatusCode, readCappedBody(resp.Body), printerSerial, printerName); msg != "" {
+			if resp.StatusCode == http.StatusUnauthorized {
+				pauseRelay(apiKey) // stop posting every heartbeat; see SendRelay
+			}
 			return fmt.Errorf("%w: %s", errNotRetryable, msg)
 		}
 		// The legacy project refusing the token is as final as the current
@@ -943,6 +834,7 @@ func doSendRelay(apiKey, webhookURL, printerSerial, printerName string, p RelayP
 	if isCurrentProject(webhookURL) {
 		clearRelayProblem(printerSerial)
 		markDelivered()
+		ob.accepted()
 	}
 	log.Printf("[relay] Sent relay payload for %s (%d%%)", printerName, p.Print.McPercent)
 	return nil
@@ -1027,6 +919,12 @@ var uploadHTTPClient = &http.Client{}
 func SendRelay(apiKey, webhookURL, printerSerial, printerName string, p RelayPayload) error {
 	if !URLAllowed(webhookURL) {
 		return fmt.Errorf("relay webhook URL must use HTTPS")
+	}
+	// After a 401 from the current project the token is known bad: send nothing
+	// (and say nothing; the first refusal was logged and is on the dashboard)
+	// except one probe per hour, until a new token is saved or any call works.
+	if isCurrentProject(webhookURL) && !relayAllowed(apiKey) {
+		return nil
 	}
 	st := relayStateFor(webhookURL, printerSerial)
 	return sendRelaySeq(retryItem{

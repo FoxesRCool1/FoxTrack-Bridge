@@ -19,7 +19,7 @@ import (
 	"foxtrack-bridge/web"
 )
 
-// Read-only share links (Settings, Security).
+// Read-only share links (Settings, Security and sharing).
 //
 // A share link shows one printer's progress, temperatures and, when the owner
 // allows it, a camera still to anyone who has the link and can reach this
@@ -55,6 +55,17 @@ type shareView struct {
 	Camera      bool   `json:"camera"`
 	Hint        string `json:"hint,omitempty"`
 	CreatedAt   int64  `json:"created_at"`
+	// ExpiresAt is Unix seconds; 0 means the link never expires.
+	ExpiresAt int64 `json:"expires_at"`
+	Expired   bool  `json:"expired,omitempty"`
+}
+
+// defaultShareDays is how long a new link works unless the owner picks another
+// time. Links made before expiry existed carry no date and never expire.
+const defaultShareDays = 7
+
+func shareExpired(s config.ShareLink, now time.Time) bool {
+	return s.ExpiresAt > 0 && now.Unix() >= s.ExpiresAt
 }
 
 func shareViews() []shareView {
@@ -69,7 +80,7 @@ func shareViews() []shareView {
 		names[p.ID] = p.Name
 	}
 	for _, s := range configStore.Security.Shares {
-		out = append(out, shareView{ID: s.ID, Name: s.Name, PrinterID: s.PrinterID, PrinterName: names[s.PrinterID], Camera: s.Camera, Hint: s.Hint, CreatedAt: s.CreatedAt})
+		out = append(out, shareView{ID: s.ID, Name: s.Name, PrinterID: s.PrinterID, PrinterName: names[s.PrinterID], Camera: s.Camera, Hint: s.Hint, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt, Expired: shareExpired(s, time.Now())})
 	}
 	return out
 }
@@ -87,8 +98,18 @@ func handleShares(w http.ResponseWriter, r *http.Request) {
 			Name      string `json:"name"`
 			PrinterID string `json:"printer_id"`
 			Camera    bool   `json:"camera"`
+			// ExpiresInDays: absent is 7 days, 0 never expires, up to 365.
+			ExpiresInDays *int `json:"expires_in_days"`
 		}
 		if !decodeJSONBody(w, r, &req) {
+			return
+		}
+		days := defaultShareDays
+		if req.ExpiresInDays != nil {
+			days = *req.ExpiresInDays
+		}
+		if days < 0 || days > 365 {
+			http.Error(w, "Pick between 1 and 365 days, or 0 for a link that never expires.", http.StatusBadRequest)
 			return
 		}
 		name := strings.TrimSpace(req.Name)
@@ -103,6 +124,9 @@ func handleShares(w http.ResponseWriter, r *http.Request) {
 		}
 		tok := sharePrefix + base64.RawURLEncoding.EncodeToString(raw)
 		link := config.ShareLink{ID: randomHex(8), Name: name, PrinterID: req.PrinterID, Camera: req.Camera, Hash: sha256Hex(tok), Hint: tok[len(tok)-4:], CreatedAt: time.Now().Unix()}
+		if days > 0 {
+			link.ExpiresAt = time.Now().Add(time.Duration(days) * 24 * time.Hour).Unix()
+		}
 		added := false
 		err := mutateConfig(func(c *config.Config) error {
 			found := false
@@ -204,7 +228,7 @@ func shareLookup(tok string) (config.ShareLink, config.Printer, bool) {
 			link, ok = s, true
 		}
 	}
-	if !ok {
+	if !ok || shareExpired(link, time.Now()) {
 		return config.ShareLink{}, config.Printer{}, false
 	}
 	for _, p := range configStore.Printers {
@@ -303,6 +327,14 @@ func shareCameraStill(ctx context.Context, p config.Printer) ([]byte, error) {
 	return jpg, nil
 }
 
+// serveSharePage writes the share page (HTML) with its security headers.
+func serveSharePage(w http.ResponseWriter, code int) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")
+	w.WriteHeader(code)
+	w.Write(web.Share)
+}
+
 // handleSharePage serves /share/{token}, /share/{token}/status and
 // /share/{token}/camera.jpg. These paths are public (no sign-in): the token
 // is the credential.
@@ -320,14 +352,20 @@ func handleSharePage(w http.ResponseWriter, r *http.Request) {
 	tok, sub, _ := strings.Cut(rest, "/")
 	link, p, ok := shareLookup(tok)
 	if !ok {
+		if sub == "" {
+			// The page itself: the same branded page a working link gets, with
+			// the same status code as before. It asks /status, gets a 404 and
+			// says the link no longer works. A link that never existed, one
+			// that was revoked and one whose printer is gone look the same.
+			serveSharePage(w, http.StatusNotFound)
+			return
+		}
 		http.Error(w, "This share link is not valid. It may have been revoked.", http.StatusNotFound)
 		return
 	}
 	switch sub {
 	case "":
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")
-		w.Write(web.Share)
+		serveSharePage(w, http.StatusOK)
 	case "status":
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(shareStatusFor(link, p))

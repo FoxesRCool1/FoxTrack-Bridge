@@ -14,52 +14,101 @@ import (
 	"time"
 )
 
-// BambuFrame connects to the printer's camera port (6000), authenticates using the
-// proprietary binary protocol, reads the first valid JPEG frame, and closes.
-// The auth format mirrors bambuCameraStream in server.go.
-func BambuFrame(ip, lanCode, printerName string) ([]byte, error) {
+// Timeouts of the port-6000 camera protocol. Variables so tests can shorten them.
+var (
+	bambuDialTimeout  = 5 * time.Second
+	bambuAuthTimeout  = 5 * time.Second
+	bambuFrameTimeout = 10 * time.Second // BambuFrame's wait for the first picture
+)
+
+// BambuStream is one authenticated port-6000 camera connection. It is the
+// single reader of the protocol: the dashboard proxy calls Next in a loop,
+// BambuFrame calls it once.
+//
+// Auth: 80-byte binary struct (NOT JSON):
+//
+//	[0:4]   = 0x40 (LE u32), magic
+//	[4:8]   = 0x3000 (LE u32), command
+//	[8:16]  = 8 zero bytes, padding
+//	[16:48] = "bblp" NUL-padded to 32 bytes, username
+//	[48:80] = access_code NUL-padded to 32 bytes, password
+//
+// Each frame: 16-byte header where bytes [0:4] are the LE u32 payload size,
+// followed by that many bytes. Only A1 and P1 series serve this protocol; the
+// X1, H2 and P2S series stream RTSP on port 322 instead.
+type BambuStream struct {
+	conn net.Conn
+	r    *bufio.Reader
+	hdr  [16]byte
+}
+
+// DialBambu connects to addr (host:6000), signs in and returns the stream.
+// The caller must Close it.
+func DialBambu(addr, lanCode string) (*BambuStream, error) {
 	conn, err := tls.DialWithDialer(
-		&net.Dialer{Timeout: 5 * time.Second},
+		&net.Dialer{Timeout: bambuDialTimeout},
 		"tcp",
-		net.JoinHostPort(ip, "6000"),
+		addr,
 		&tls.Config{InsecureSkipVerify: true},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
-	defer conn.Close()
-
 	auth := make([]byte, 80)
-	binary.LittleEndian.PutUint32(auth[0:4], 0x40)
-	binary.LittleEndian.PutUint32(auth[4:8], 0x3000)
+	binary.LittleEndian.PutUint32(auth[0:4], 0x40)   // magic
+	binary.LittleEndian.PutUint32(auth[4:8], 0x3000) // command
 	copy(auth[16:48], []byte("bblp"))
 	copy(auth[48:80], []byte(lanCode))
-
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	conn.SetDeadline(time.Now().Add(bambuAuthTimeout))
 	if _, err := conn.Write(auth); err != nil {
+		conn.Close()
 		return nil, fmt.Errorf("auth write: %w", err)
 	}
-	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	return &BambuStream{conn: conn, r: bufio.NewReader(conn)}, nil
+}
 
-	reader := bufio.NewReader(conn)
-	hdr := make([]byte, 16)
+// SetReadDeadline bounds the next Next call.
+func (s *BambuStream) SetReadDeadline(t time.Time) { s.conn.SetReadDeadline(t) }
+
+// Close ends the camera session.
+func (s *BambuStream) Close() error { return s.conn.Close() }
+
+// Next returns the next JPEG frame, skipping non-JPEG payloads (some frames
+// are metadata, not images).
+func (s *BambuStream) Next() ([]byte, error) {
 	for {
-		if _, err := io.ReadFull(reader, hdr); err != nil {
+		if _, err := io.ReadFull(s.r, s.hdr[:]); err != nil {
 			return nil, fmt.Errorf("header read: %w", err)
 		}
-		frameSize := binary.LittleEndian.Uint32(hdr[0:4])
+		frameSize := binary.LittleEndian.Uint32(s.hdr[0:4])
 		if frameSize == 0 || frameSize > 10<<20 {
 			return nil, fmt.Errorf("invalid frame size %d", frameSize)
 		}
 		frame := make([]byte, frameSize)
-		if _, err := io.ReadFull(reader, frame); err != nil {
+		if _, err := io.ReadFull(s.r, frame); err != nil {
 			return nil, fmt.Errorf("frame read: %w", err)
 		}
-		if frameSize < 2 || frame[0] != 0xFF || frame[1] != 0xD8 {
-			continue // skip non-JPEG metadata frames
+		if frameSize >= 2 && frame[0] == 0xFF && frame[1] == 0xD8 {
+			return frame, nil
 		}
-		return frame, nil
 	}
+}
+
+// BambuFrame connects to the printer's camera port (6000), reads the first
+// valid JPEG frame, and closes.
+func BambuFrame(ip, lanCode, printerName string) ([]byte, error) {
+	return BambuFrameAddr(net.JoinHostPort(ip, "6000"), lanCode)
+}
+
+// BambuFrameAddr is BambuFrame for an explicit host:port.
+func BambuFrameAddr(addr, lanCode string) ([]byte, error) {
+	s, err := DialBambu(addr, lanCode)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	s.SetReadDeadline(time.Now().Add(bambuFrameTimeout))
+	return s.Next()
 }
 
 // snapshotTransport is shared by every webcam fetch. A per-call transport owns a

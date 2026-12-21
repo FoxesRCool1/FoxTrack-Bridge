@@ -93,6 +93,7 @@
             if (!targets.length) { toast('No printers match anymore', 'info'); return; }
             const done = [];
             const failed = [];
+            const reasons = [];
             for (const p of targets) {
                 try {
                     await apiFetch('/api/control/' + encodeURIComponent(printerApiRef(p.id)) + '/' + encodeURIComponent(command), {
@@ -100,16 +101,19 @@
                         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()) },
                     });
                     done.push(p);
-                } catch (_) { failed.push(p); }
+                } catch (e) { failed.push(p); reasons.push(friendlyError(e && e.message)); }
             }
             await pollStatus();
             if (!failed.length) {
                 toast(countText(text.done, done.length), 'info');
             } else {
                 const failedNames = failed.map(p => p.name).join(', ');
+                // The reason is shown when one printer failed or every failure has the same one.
+                const why = reasons.every(r => r === reasons[0]) ? reasons[0] : '';
+                const doneNames = done.map(p => p.name).join(', ');
                 toast(done.length
-                    ? fill('Done: {0}. Failed: {1}', done.map(p => p.name).join(', '), failedNames)
-                    : fill('Failed: {0}', failedNames), 'error');
+                    ? (why ? fill('Done: {0}. Failed: {1}. {2}', doneNames, failedNames, i18n(why)) : fill('Done: {0}. Failed: {1}', doneNames, failedNames))
+                    : (why ? fill('Failed: {0}. {1}', failedNames, i18n(why)) : fill('Failed: {0}', failedNames)), 'error');
             }
         });
     }
@@ -131,6 +135,18 @@
         if (!printers.length) return;
         bulkControl('plug_off', idlePlugOn, printers);
     }
+    // The three bulk actions with their counts, for the "All printers" menu on
+    // the Printers page. Same functions, same confirmations as the command menu.
+    window.bridgeBulkActions = function () {
+        const printing = bulkPrinters(s => s.status === 'printing').length;
+        const paused = bulkPrinters(s => s.status === 'paused').length;
+        const plugs = bulkPrinters(idlePlugOn, true).length;
+        return [
+            { label: fill('Pause all printing ({0})', printing), count: printing, run: bulkPauseAll },
+            { label: fill('Resume all paused ({0})', paused), count: paused, run: bulkResumeAll },
+            { label: fill('Turn off idle plugs ({0})', plugs), count: plugs, run: bulkPlugsOff },
+        ];
+    };
     function bulkCommands() {
         const cmds = [];
         const printing = bulkPrinters(s => s.status === 'printing');
@@ -152,7 +168,10 @@
             { group: 'Go to', label: 'History', keys: ['G', 'H'], run: () => showView('history') },
             { group: 'Go to', label: 'Settings', keys: ['G', 'S'], run: () => showView('settings') },
         ];
-        for (const t of SETTINGS_TABS) cmds.push({ group: 'Settings', label: t.label, sub: t.group, run: () => showView('settings').then(() => showSettingsTab(t.id)) });
+        // The same sections, groups and order as the Settings nav (hidden ones stay hidden).
+        for (const g of settingsNavGroups(SETTINGS_TABS, settingsNavOpts())) {
+            for (const t of g.tabs) cmds.push({ group: 'Settings', label: t.label, sub: g.group, run: () => showView('settings').then(() => showSettingsTab(t.id)) });
+        }
         cmds.push(...printerCommands());
         cmds.push(...bulkCommands());
         cmds.push(

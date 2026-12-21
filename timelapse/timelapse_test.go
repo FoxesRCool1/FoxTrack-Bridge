@@ -619,3 +619,69 @@ func TestRetriesStopAndRecoverTriesAgain(t *testing.T) {
 		t.Errorf("a built folder is still counted: %d", n)
 	}
 }
+
+func TestFallbackFolderIsReadNeverPruned(t *testing.T) {
+	oldDir, newDir := t.TempDir(), t.TempDir()
+	id := "1700000000-p1"
+	if err := os.WriteFile(filepath.Join(oldDir, id+".json"), []byte(`{"format":"mp4","end":1700000100}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(oldDir, id+".mp4"), []byte("v"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := New(newDir, func() string { return "" })
+	if len(r.List()) != 0 {
+		t.Fatal("listed without a fallback")
+	}
+	r.SetFallback(oldDir)
+	list := r.List()
+	if len(list) != 1 || list[0].ID != id {
+		t.Fatalf("list = %+v", list)
+	}
+	path, _, err := r.Open(id, false)
+	if err != nil || filepath.Dir(path) != oldDir {
+		t.Fatalf("open = %s %v", path, err)
+	}
+	// Retention never reaches into the old folder.
+	if n := r.Cleanup(1); n != 0 {
+		t.Fatalf("cleanup deleted %d from the old folder", n)
+	}
+	if _, err := os.Stat(filepath.Join(oldDir, id+".mp4")); err != nil {
+		t.Fatal("old video deleted")
+	}
+}
+
+// Pictures and videos are private to the account running the Bridge.
+func TestFilesArePrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix permission bits do not apply on Windows")
+	}
+	r, clock := newTestRecorder(t, func() string { return "" })
+	r.Start(testPrinter, "benchy.gcode", false)
+	capture(t, r, clock, 10, 5*time.Second, func(i int) []byte { return testJPEG(t, 64, 48, i) })
+	check := func() {
+		t.Helper()
+		n := 0
+		filepath.Walk(r.dir, func(p string, fi os.FileInfo, err error) error {
+			if err != nil || p == r.dir {
+				return nil
+			}
+			n++
+			want := os.FileMode(0o600)
+			if fi.IsDir() {
+				want = 0o700
+			}
+			if got := fi.Mode().Perm(); got != want {
+				t.Errorf("%s is %o, want %o", p, got, want)
+			}
+			return nil
+		})
+		if n == 0 {
+			t.Fatal("nothing was written")
+		}
+	}
+	check() // pictures and session.json while recording
+	r.End(testPrinter.ID, "finished")
+	waitBuilt(t, r)
+	check() // video and details after the build
+}

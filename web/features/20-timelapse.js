@@ -176,13 +176,13 @@ async function tlLoad(withForm) {
         if (seq !== tl.loadSeq) return;
         if (!tl.filled) {
             const err = document.getElementById('tlError');
-            err.textContent = "Could not load these settings: " + e.message;
+            err.textContent = withReason("Could not load these settings:", e.message);
             err.classList.remove('hidden');
             document.getElementById('tlRetry').classList.remove('hidden');
         }
         if (!tl.data) {
             document.getElementById('tlGallery').dataset.sig = '';
-            document.getElementById('tlGallery').innerHTML = '<p class="text-sm text-danger">Could not load timelapses: ' + escHtml(e.message)
+            document.getElementById('tlGallery').innerHTML = '<p class="text-sm text-danger">' + escHtml(withReason('Could not load timelapses:', e.message))
                 + ' <button type="button" class="btn-outline btn-xs tl-btn ml-2" data-tl-retry>Try again</button></p>';
         }
         return;
@@ -225,12 +225,12 @@ function tlCard(m) {
     const media = m.format === 'gif'
         ? '<img class="tl-media" src="' + url + '" alt="' + escHtml(label) + '" loading="lazy">'
         : '<video class="tl-media" controls preload="none" playsinline aria-label="' + escHtml(label) + '"' + (m.poster ? ' poster="' + url + '?poster=1"' : '') + ' src="' + url + '"></video>';
-    const resultClass = m.result === 'failed' ? 'text-danger' : m.result === 'cancelled' ? 'text-warning' : 'text-text-2';
+    const resultClass = m.result === 'failed' ? 'text-danger' : (m.result === 'cancelled' || m.result === 'canceled') ? 'text-warning' : 'text-text-2';
     return '<article class="tl-card">' + media + '<div class="tl-body">'
         + '<div class="flex items-start justify-between gap-2">'
         + '<div class="min-w-0"><p class="text-sm font-medium truncate" data-no-i18n>' + escHtml(m.printer_name) + '</p>'
         + '<p class="text-xs text-text-2 truncate"' + (m.file ? ' data-no-i18n' : '') + '>' + escHtml(m.file || 'Unnamed print') + '</p></div>'
-        + '<span class="shrink-0 inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[10px] ' + resultClass + '">' + escHtml(m.result) + '</span></div>'
+        + '<span class="shrink-0 inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] ' + resultClass + '">' + escHtml(resultLabel(m.result)) + '</span></div>'
         + '<p class="mt-1.5 text-xs text-text-2 tl-num">' + escHtml(tlFmtDate(m.end)) + ' · ' + tlFmtLength(m.duration_sec) + ' · ' + tlFmtSize(m.size) + '</p>'
         + '<div class="mt-3 flex items-center gap-2">'
         + '<a class="btn-outline btn-xs tl-btn" href="' + url + '" download="' + escHtml(tlFileName(m)) + '">Download</a>'
@@ -281,7 +281,7 @@ async function tlSave() {
         toast('Timelapse settings saved');
     } catch (e) {
         status.textContent = '';
-        fail("Could not save: " + e.message);
+        fail(withReason("Could not save:", e.message));
     } finally {
         btn.disabled = false;
     }
@@ -302,7 +302,7 @@ function tlDelete(id) {
                 try {
                     await apiFetch('/api/timelapse/file/' + encodeURIComponent(id), { method: 'DELETE' });
                 } catch (e) {
-                    if (!/does not exist/.test(e.message)) toast("Could not delete the timelapse: " + e.message, 'error');
+                    if (!/does not exist/.test(e.message)) toast(withReason("Could not delete the timelapse:", e.message), 'error');
                 }
                 tl.pending.delete(id);
                 tlLoad(false);

@@ -68,6 +68,11 @@ type discoveredPrinter struct {
 	Connect string `json:"connect,omitempty"` // Bambu only: lan or cloud
 	URL     string `json:"url,omitempty"`     // Klipper and PrusaLink only
 	Added   bool   `json:"added"`
+	// Moved: a saved printer with this serial has another IP saved, so the
+	// printer got a new address. SavedID and SavedName name that printer.
+	Moved     bool   `json:"moved,omitempty"`
+	SavedID   string `json:"saved_id,omitempty"`
+	SavedName string `json:"saved_name,omitempty"`
 }
 
 type discoverResult struct {
@@ -144,7 +149,7 @@ func runDiscovery(ctx context.Context, d time.Duration) discoverResult {
 	}
 	noBambu := !slices.ContainsFunc(res.Printers, func(p discoveredPrinter) bool { return p.Type == "bambu" })
 	if !bambu.noSocket && bambu.bindFailed && noBambu {
-		res.Notes = append(res.Notes, "Bambu Studio may be holding UDP port 2021 on this computer; if your Bambu printer is missing, close Bambu Studio and scan again.")
+		res.Notes = append(res.Notes, "Bambu printer missing? Close Bambu Studio and scan again.")
 	}
 	if inDocker() && noBambu {
 		res.Notes = append(res.Notes, "Running in Docker: printer discovery needs host networking (network_mode: host).")
@@ -168,7 +173,8 @@ const bambuSeenFor = 10 * time.Minute
 // rememberBambu records this scan's Bambu printers and returns every one seen
 // in the last bambuSeenFor, oldest sighting first (so dedupeSort lets this
 // scan's finds win on a shared IP). A TCP find has no name, model or connect
-// mode (its name is its IP), so it keeps those an earlier announcement gave.
+// mode (its name is blank, or the IP for an unnamed announcement), so it keeps
+// those an earlier announcement gave.
 func rememberBambu(found []discoveredPrinter, now time.Time) []discoveredPrinter {
 	for _, p := range found {
 		key := strings.ToLower(p.Serial)
@@ -249,9 +255,14 @@ func indexByIP(out []discoveredPrinter, ip string) int {
 }
 
 // markAdded flags the printers a saved printer already covers, matched by IP,
-// by serial, or by the host of its Moonraker, PrusaLink or OctoPrint URL.
+// by serial, or by the host of its Moonraker, PrusaLink or OctoPrint URL. A
+// printer found by serial at another IP than the one saved is also flagged as
+// moved, with the saved printer's ID and name, so the dashboard can offer to
+// edit it. The config is left as it is. Saved printers with no IP (Bambu
+// Cloud) never count as moved.
 func markAdded(found []discoveredPrinter, saved []config.Printer) {
 	hosts, serials := map[string]bool{}, map[string]bool{}
+	withIP := map[string][]config.Printer{} // by serial, saved printers that have an IP
 	for _, p := range saved {
 		for _, h := range []string{p.IP, urlHost(p.MoonrakerURL), urlHost(p.PrusaLinkURL), urlHost(p.OctoPrintURL)} {
 			h = strings.ToLower(strings.TrimSpace(h))
@@ -260,12 +271,38 @@ func markAdded(found []discoveredPrinter, saved []config.Printer) {
 			}
 		}
 		if p.Serial != "" {
-			serials[strings.ToLower(p.Serial)] = true
+			s := strings.ToLower(p.Serial)
+			serials[s] = true
+			if strings.TrimSpace(p.IP) != "" && !p.IsCloud() {
+				withIP[s] = append(withIP[s], p)
+			}
 		}
 	}
 	for i := range found {
-		found[i].Added = hosts[strings.ToLower(strings.TrimSpace(found[i].IP))] || (found[i].Serial != "" && serials[strings.ToLower(found[i].Serial)])
+		f := &found[i]
+		f.Added = hosts[strings.ToLower(strings.TrimSpace(f.IP))] || (f.Serial != "" && serials[strings.ToLower(f.Serial)])
+		if f.Serial == "" || strings.TrimSpace(f.IP) == "" {
+			continue
+		}
+		if p, ok := movedFrom(f.IP, withIP[strings.ToLower(f.Serial)]); ok {
+			f.Moved, f.SavedID, f.SavedName = true, p.ID, p.Name
+		}
 	}
+}
+
+// movedFrom returns the first of same, the saved printers with the found
+// printer's serial, when none of them is saved at ip.
+func movedFrom(ip string, same []config.Printer) (config.Printer, bool) {
+	ip = strings.TrimSpace(ip)
+	for _, p := range same {
+		if strings.EqualFold(strings.TrimSpace(p.IP), ip) {
+			return config.Printer{}, false
+		}
+	}
+	if len(same) == 0 {
+		return config.Printer{}, false
+	}
+	return same[0], true
 }
 
 // urlHost returns the host of a saved URL; a bare "ip:port" counts too.
@@ -483,9 +520,9 @@ func discoverHost(ctx context.Context, c *http.Client, ip string, open func(port
 	if open(8883) {
 		if serial, ok := discoverBambuTLS(ctx, ip); ok {
 			// A TCP find has no announcement to read the name or connect mode
-			// from, so the IP stands in for the name, like an unnamed SSDP
-			// sighting.
-			return discoveredPrinter{Type: "bambu", Name: ip, Model: bambuSerialModel(serial), IP: ip, Serial: serial, Connect: "lan"}, true
+			// from. The name stays blank, so the dashboard offers the model
+			// ("Bambu P1S") instead of saving the printer named after its IP.
+			return discoveredPrinter{Type: "bambu", Model: bambuSerialModel(serial), IP: ip, Serial: serial, Connect: "lan"}, true
 		}
 	}
 	if open(7125) {
@@ -535,7 +572,7 @@ func discoverBambuTLS(ctx context.Context, ip string) (string, bool) {
 	// No timeout of its own: a printer's handshake can take over 1.5 s on Wi-Fi,
 	// so only the scan's deadline ends it.
 	d := tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true}} // signed by BBL CA; read, not trusted
-	c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip, "8883"))
+	c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(ip, bambuProbePort))
 	if err != nil {
 		return "", false
 	}
@@ -586,7 +623,7 @@ func discoverGet(ctx context.Context, c *http.Client, u string) (int, http.Heade
 // discoverKlipper reports whether base serves Moonraker's /printer/info, and the
 // hostname it gives.
 func discoverKlipper(ctx context.Context, c *http.Client, base string) (string, bool) {
-	_, _, body, err := discoverGet(ctx, c, base+"/printer/info")
+	status, _, body, err := discoverGet(ctx, c, base+"/printer/info")
 	if err != nil {
 		return "", false
 	}
@@ -594,8 +631,20 @@ func discoverKlipper(ctx context.Context, c *http.Client, base string) (string, 
 		Result *struct {
 			Hostname string `json:"hostname"`
 		} `json:"result"`
+		Error *struct {
+			Code int `json:"code"`
+		} `json:"error"`
 	}
-	if json.Unmarshal(body, &v) != nil || v.Result == nil {
+	parsed := json.Unmarshal(body, &v) == nil
+	if status == http.StatusUnauthorized {
+		// Moonraker with authorization on answers 401, so it is listed without
+		// a hostname and asks for its key when it is added. A 401 that is not
+		// Moonraker's JSON error (a router's login, say) counts only on
+		// Moonraker's own port.
+		moonrakerError := parsed && v.Error != nil && v.Error.Code == http.StatusUnauthorized
+		return "", moonrakerError || strings.HasSuffix(base, ":7125")
+	}
+	if !parsed || v.Result == nil {
 		return "", false
 	}
 	return v.Result.Hostname, true
@@ -641,8 +690,11 @@ func addrRank(ip net.IP) int {
 
 // virtualIface reports container and VM bridges: no printer or phone is behind them.
 func virtualIface(name string) bool {
-	for _, prefix := range []string{"docker", "br-", "veth", "virbr", "cni", "flannel", "podman", "lxc", "lxd", "vmnet", "vboxnet"} {
-		if strings.HasPrefix(name, prefix) {
+	for _, prefix := range []string{"docker", "br-", "veth", "virbr", "cni", "flannel", "podman", "lxc", "lxd", "vmnet", "vboxnet",
+		// Windows Hyper-V/WSL switches and VPN or overlay adapters (Tailscale,
+		// ZeroTier, macOS utun tunnels) carry no printers; scanning them is slow.
+		"vethernet", "wsl", "tailscale", "zerotier", "utun"} {
+		if strings.HasPrefix(strings.ToLower(name), prefix) {
 			return true
 		}
 	}

@@ -1,13 +1,11 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"crypto/tls"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"foxtrack-bridge/internal/lifecycle"
 	"io"
 	"log"
 	"net"
@@ -15,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,9 +21,11 @@ import (
 	"unicode/utf8"
 
 	"foxtrack-bridge/backup"
+	"foxtrack-bridge/capture"
 	"foxtrack-bridge/config"
 	"foxtrack-bridge/costs"
 	"foxtrack-bridge/history"
+	"foxtrack-bridge/internal/logging"
 	"foxtrack-bridge/lan"
 	mqttpkg "foxtrack-bridge/mqtt"
 	"foxtrack-bridge/update"
@@ -52,6 +53,7 @@ type logWriter struct{ underlying io.Writer }
 func (lw *logWriter) Write(p []byte) (int, error) {
 	line := strings.TrimRight(string(p), "\r\n")
 	if line != "" {
+		observeLogLine(line)
 		logBufMu.Lock()
 		logBuf = append(logBuf, line)
 		if len(logBuf) > 500 {
@@ -76,31 +78,61 @@ func sseEscape(s string) string {
 	return strings.NewReplacer("\n", " ", "\r", "").Replace(s)
 }
 
-func StartServer(port int) {
+// StartServer opens the port, then loads the config, connects the printers
+// and serves the dashboard until the server stops. The port comes first: a
+// Bridge that cannot open it (another copy is running) returns the error
+// before it connects to any printer or starts any background loop.
+// onListening, if set, runs once the dashboard is ready to answer.
+func StartServer(port int, onListening func()) error {
+	// "Only this computer" (listen_local_only) binds 127.0.0.1; the default is
+	// every interface, which Docker and other devices on the network need.
+	bindHost := ""
+	if config.PeekListenLocalOnly() {
+		bindHost = "127.0.0.1"
+		log.Printf("The dashboard listens on this computer only (127.0.0.1), as set in Settings.")
+	}
+	ln, err := listenWithRetry(fmt.Sprintf("%s:%d", bindHost, port), listenWait)
+	if err != nil {
+		err = portError{port: port, err: err}
+		reportStartupError(err.Error())
+		return err
+	}
+
+	newConfig := false
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			log.Printf("No config found; starting fresh")
+			newConfig = true
 		} else if !errors.Is(err, config.ErrCorrupt) {
 			// Unreadable, not unparseable (permissions, a directory in the
 			// way): the file may be fine, so leave it alone and stop.
-			log.Fatalf("ERROR: the config file could not be read (%v); refusing to start with an empty config; fix the file's permissions and start the Bridge again", err)
+			return serveStartupError(ln, fmt.Sprintf("The config file could not be read (%v). The Bridge will not start with an empty config. Fix the file's permissions and start FoxTrack Bridge again.", err), onListening)
 		} else {
 			// The file exists but failed to load. Never start with an empty
 			// config in that case, because a later save would overwrite the user's
 			// printers. Move the bad file aside first.
 			backup, backupErr := config.BackupCorrupt()
 			if backupErr != nil {
-				log.Fatalf("ERROR: config failed to load (%v) and could not be backed up (%v); refusing to start with an empty config; fix or move the file manually", err, backupErr)
+				return serveStartupError(ln, fmt.Sprintf("The config file failed to load (%v) and could not be backed up (%v). The Bridge will not start with an empty config. Fix or move the file by hand and start FoxTrack Bridge again.", err, backupErr), onListening)
 			}
 			log.Printf("ERROR: config failed to load (%v); the original file was backed up to %s; starting with an empty config", err, backup)
+			noteConfigReset(backup, time.Now())
 		}
 		cfg = &config.Config{Printers: []config.Printer{}}
+		if newConfig {
+			// A brand-new install gets the safe defaults. A config that already
+			// exists keeps its old behaviour for every setting added later
+			// (a missing key means what it always meant).
+			cfg = newInstallConfig()
+		}
 	}
+	clearStartupError()
 
-	// Redirect log output through logWriter so the UI can stream it.
-	log.SetOutput(&logWriter{underlying: os.Stderr})
-	log.SetFlags(log.LstdFlags)
+	// Normally main already did this before the config loaded (setupLogging);
+	// a caller that did not still gets the UI stream.
+	installLogWriter()
+	logging.SetConfigDebug(cfg.DebugLog)
 
 	configMutex.Lock()
 	configStore = cfg
@@ -109,10 +141,13 @@ func StartServer(port int) {
 	// Recorded so the assistant's get_bridge_info tool can report it.
 	serverPort = port
 
-	mqttpkg.OnCloudAuthFailed = expireCloudToken
+	mqttpkg.OnCloudAuthFailed = func() {
+		cloudSignInLog.seen() // the connection loop just logged the rejection
+		expireCloudToken()
+	}
 	wirePlugs()
 	startPlugRelay()
-	syncPrinterConnections(nil, cfg)
+	connectPrinters(nil, cfg)
 
 	// Units shipped before v2.3.1 used Restart=on-failure, so the clean exit an
 	// update makes on purpose left the bridge stopped instead of coming back on
@@ -123,9 +158,19 @@ func StartServer(port int) {
 		log.Printf("[startup] %s", msg)
 	}
 
+	update.SetChannelSource(func() string {
+		configMutex.RLock()
+		defer configMutex.RUnlock()
+		if configStore == nil {
+			return ""
+		}
+		return configStore.UpdateChannel
+	})
+	printJobs.loadSeen(config.ConfigDir())
 	go autoUpdateLoop()
 	go pollBridgeCommands()
 	go backup.Loop()
+	startOutbox()
 	startEventWatcher()
 	runStartupHooks()
 
@@ -151,22 +196,25 @@ func StartServer(port int) {
 	http.HandleFunc("/api/update/install", handleUpdateInstall)
 	http.HandleFunc("/api/update/restart", handleUpdateRestart)
 	http.HandleFunc("/api/test", handleTest)
-	http.HandleFunc("/api/control/", handleControl)               // /api/control/{name}/{command}
-	http.HandleFunc("/api/camera/", handleCamera)                 // /api/camera/{name}
-	http.HandleFunc("/api/logs", handleLogs)                      // GET: SSE log stream
-	http.HandleFunc("/api/history", handleHistory)                // GET all history records
-	http.HandleFunc("/api/history/", handleHistoryByPrinter)      // GET /api/history/{name}
-	http.HandleFunc("POST /api/history/note", handleHistoryNote)  // POST: set a note on one record
-	http.HandleFunc("/api/cloud/", handleCloud)                   // Bambu Cloud account: status, login, verify, token, devices, unlink, retry
-	http.HandleFunc("/api/ai/settings", handleAISettings)         // GET/POST: assistant provider settings
-	http.HandleFunc("/api/ai/models", handleAIModels)             // POST: list a provider's models
-	http.HandleFunc("/api/ai/chat", handleAIChat)                 // POST: answer one message
-	http.HandleFunc("/api/discover", handleDiscover)              // GET: find printers on the local network
-	http.HandleFunc("/api/network", handleNetwork)                // GET: this computer's dashboard URLs
-	http.HandleFunc("/api/plug/test", handlePlugTest)             // POST: read a smart plug once
-	http.HandleFunc("/api/virtual-printer", handleVirtualPrinter) // GET: virtual printer address and key
+	http.HandleFunc("/api/control/", handleControl)                      // /api/control/{name}/{command}
+	http.HandleFunc("/api/camera/", handleCamera)                        // /api/camera/{name}
+	http.HandleFunc("/api/logs", handleLogs)                             // GET: SSE log stream
+	http.HandleFunc("/api/logs/folder", handleLogFolder)                 // GET: where the log files are; POST: open that folder on this computer
+	http.HandleFunc("/api/history", handleHistory)                       // GET all history records
+	http.HandleFunc("/api/history/", handleHistoryByPrinter)             // GET /api/history/{name}
+	http.HandleFunc("POST /api/history/note", handleHistoryNote)         // POST: set a note on one record
+	http.HandleFunc("GET /api/history/samples", handleHistorySamples)    // GET: one record's temperature samples
+	http.HandleFunc("POST /api/history/recover", handleHistoryRecover)   // POST: merge old history files back in
+	http.HandleFunc("/api/cloud/", handleCloud)                          // Bambu Cloud account: status, login, verify, token, devices, unlink, retry
+	http.HandleFunc("/api/ai/settings", handleAISettings)                // GET/POST: assistant provider settings
+	http.HandleFunc("/api/ai/models", handleAIModels)                    // POST: list a provider's models
+	http.HandleFunc("/api/ai/chat", handleAIChat)                        // POST: answer one message
+	http.HandleFunc("/api/discover", handleDiscover)                     // GET: find printers on the local network
+	http.HandleFunc("/api/network", handleNetwork)                       // GET: this computer's dashboard URLs
+	http.HandleFunc("/api/plug/test", handlePlugTest)                    // POST: read a smart plug once
+	http.HandleFunc("/api/virtual-printer", handleVirtualPrinter)        // GET: virtual printer address (key only as a flag)
+	http.HandleFunc("/api/virtual-printer/key", handleVirtualPrinterKey) // POST: show the key
 
-	printStartupBanner(port)
 	// No WriteTimeout: the camera and event streams stay open. The header
 	// timeout stops a client that opens a connection and never sends a request.
 	srv := &http.Server{
@@ -174,14 +222,49 @@ func StartServer(port int) {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	ln, err := listenWithRetry(fmt.Sprintf(":%d", port), 8*time.Second)
-	if err != nil {
-		log.Printf("Server error: %v", err)
-		return
+	printStartupBanner(port)
+	if onListening != nil {
+		onListening()
 	}
-	if err := srv.Serve(ln); err != nil {
-		log.Printf("Server error: %v", err)
+	err = srv.Serve(ln)
+	log.Printf("Server error: %v", err)
+	return err
+}
+
+// connectPrinters opens the saved printers' connections at startup. A test
+// swaps it to see that a Bridge without its port connects to nothing.
+var connectPrinters = syncPrinterConnections
+
+// preRestartTimeout bounds the hooks that run before an update restart
+// (outbox flush, lock release): a stuck hook must not block the update.
+const preRestartTimeout = 10 * time.Second
+
+// listenWait is how long StartServer waits for a port that is still in use.
+var listenWait = 8 * time.Second
+
+// portError is a port the Bridge could not open, in words the user can act on.
+type portError struct {
+	port int
+	err  error
+}
+
+func (e portError) Error() string {
+	if addrInUse(e.err) {
+		return fmt.Sprintf("Port %d is already in use. Close the other program and start FoxTrack Bridge again. To use a different port, see the README.", e.port)
 	}
+	return fmt.Sprintf("Could not open port %d (%v).", e.port, e.err)
+}
+
+func (e portError) Unwrap() error { return e.err }
+
+// addrInUse reports whether err says the port is taken. Windows reports it as
+// WSAEADDRINUSE (10048), which syscall.EADDRINUSE does not match there.
+func addrInUse(err error) bool {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return true
+	}
+	var errno syscall.Errno
+	return runtime.GOOS == "windows" && errors.As(err, &errno) && errno == 10048
 }
 
 // printerNameFor lets the control, camera and history URLs take a printer ID
@@ -201,7 +284,7 @@ func listenWithRetry(addr string, wait time.Duration) (net.Listener, error) {
 	deadline := time.Now().Add(wait)
 	for {
 		ln, err := net.Listen("tcp", addr)
-		if err == nil || !errors.Is(err, syscall.EADDRINUSE) || time.Now().After(deadline) {
+		if err == nil || !addrInUse(err) || time.Now().After(deadline) {
 			return ln, err
 		}
 		time.Sleep(250 * time.Millisecond)
@@ -303,11 +386,30 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	body := map[string]string{"error": msg}
+	// The refusal's text is shown as is in the dashboard, so the API detail
+	// (how to confirm on purpose) rides in a separate "hint" field. This covers
+	// both POST /api/config and POST /api/config/import.
+	if msg == errRefuseClearPrinters.Error() {
+		body["hint"] = refuseClearPrintersHint
+	}
+	json.NewEncoder(w).Encode(body)
 }
 
 func jsonHeaders(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
+}
+
+// newInstallConfig is the config of a Bridge that never had one. New settings
+// that need a safe default start here; a config that exists keeps its old
+// behaviour for every setting added after it was written (a missing key means
+// what it always meant).
+func newInstallConfig() *config.Config {
+	return &config.Config{
+		Printers: []config.Printer{},
+		// frame-ancestors 'self' from the first request.
+		Security: &config.Security{Framing: &config.Framing{}},
+	}
 }
 
 // foxtrackWebOrigins are the browser origins allowed to call this bridge's
@@ -323,16 +425,31 @@ func jsonHeaders(w http.ResponseWriter) {
 // own, so a wildcard would let any page the user happens to visit read their
 // printer state and drive their printers.
 var foxtrackWebOrigins = map[string]bool{
-	"https://foxtrack.studio":           true,
-	"https://www.foxtrack.studio":       true,
-	"https://foxtrack-beta.lovable.app": true,
+	"https://foxtrack.studio":     true,
+	"https://www.foxtrack.studio": true,
 }
 
-// isFoxTrackWebOrigin also accepts a loopback dev server, so the web app can be
-// developed against a real bridge. That grants nothing new: any process already
-// on this machine can reach the bridge's unauthenticated API directly.
+// foxtrackBetaOrigin is the FoxTrack beta site. Like a loopback dev server it is
+// accepted only by a dev build or with FOXTRACK_BRIDGE_DEV_ORIGINS=1.
+const foxtrackBetaOrigin = "https://foxtrack-beta.lovable.app"
+
+// devOriginsAllowed says whether the beta site and loopback dev servers may call
+// the bridge cross-origin. A release build refuses them: any web page the user
+// opens that runs on localhost (a dev server, a local app) could otherwise
+// drive their printers. A source build (version "dev") allows them, and so does
+// FOXTRACK_BRIDGE_DEV_ORIGINS=1 for someone developing the web app.
+func devOriginsAllowed() bool {
+	return !version.IsValid(version.AppVersion) || os.Getenv("FOXTRACK_BRIDGE_DEV_ORIGINS") == "1"
+}
+
 func isFoxTrackWebOrigin(origin string) bool {
 	if foxtrackWebOrigins[origin] {
+		return true
+	}
+	if !devOriginsAllowed() {
+		return false
+	}
+	if origin == foxtrackBetaOrigin {
 		return true
 	}
 	u, err := url.Parse(origin)
@@ -410,8 +527,24 @@ func writeAllowed(r *http.Request) bool {
 	case origin != "" && sameOrigin(origin, r.Host):
 		return true
 	}
-	return isFoxTrackWebOrigin(origin) &&
-		(strings.HasPrefix(r.URL.Path, "/api/control/") || strings.HasPrefix(r.URL.Path, "/api/camera/"))
+	// The FoxTrack site may reach the camera route only. /api/control/ is
+	// same-origin (the dashboard) or no-Origin (scripts): a browser on another
+	// site picks the printer by name, which is not unique across Bridges.
+	return isFoxTrackWebOrigin(origin) && strings.HasPrefix(r.URL.Path, "/api/camera/")
+}
+
+// crossOriginRequest reports a browser request from another site, judged the
+// way writeAllowed judges a write (Sec-Fetch-Site, then Origin against Host).
+func crossOriginRequest(r *http.Request) bool {
+	site := r.Header.Get("Sec-Fetch-Site")
+	origin := r.Header.Get("Origin")
+	switch {
+	case site == "same-origin" || site == "none":
+		return false
+	case origin == "":
+		return false
+	}
+	return !sameOrigin(origin, r.Host)
 }
 
 // hostAllowed blocks DNS rebinding: a public site whose name was re-pointed
@@ -609,9 +742,9 @@ func handleRelayHealth(w http.ResponseWriter, r *http.Request) {
 
 // handleFoxTrackCheck tries the saved bridge token once against FoxTrack, so
 // Settings can say "Connected" or why not right after a save, before any
-// printer has reported. It makes the same GET the command poll makes (pending
-// commands stay pending until acked, and the answer updates the dashboard's
-// FoxTrack warning the same way). Always 200 {"state", "message"}.
+// printer has reported. It calls checkFoxTrackLink (bridge-commands?check=1),
+// which takes no command, and the answer updates the dashboard's FoxTrack
+// warning the same way the poll's does. Always 200 {"state", "message"}.
 func handleFoxTrackCheck(w http.ResponseWriter, r *http.Request) {
 	jsonHeaders(w)
 	if r.Method != "GET" {
@@ -626,7 +759,7 @@ func handleFoxTrackCheck(w http.ResponseWriter, r *http.Request) {
 	configMutex.RUnlock()
 	state, msg := "not_set", ""
 	if key != "" {
-		_, err := fetchBridgeCommands(key)
+		err := checkFoxTrackLink(key)
 		state, msg = foxtrackCheckState(err)
 		if err != nil {
 			log.Printf("[foxtrack] token check: %v", err)
@@ -721,7 +854,9 @@ func handleUpdateRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	lifecycle.RunPreRestart(preRestartTimeout)
 	if err := update.RestartToApply(); err != nil {
+		lifecycle.RunRestartAborted()
 		w.WriteHeader(http.StatusBadRequest)
 		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
@@ -745,7 +880,12 @@ func handleUpdateRestart(w http.ResponseWriter, r *http.Request) {
 // driver accepts (runControl routes each one).
 func handleControl(w http.ResponseWriter, r *http.Request) {
 	jsonHeaders(w)
-	allowWebOrigin(w, r)
+	// No CORS headers here: another site (FoxTrack's page included) may not
+	// control a printer by name. FoxTrack falls back to its command queue.
+	if crossOriginRequest(r) {
+		writeErr(w, http.StatusForbidden, "cross-origin control refused")
+		return
+	}
 	if r.Method == "OPTIONS" {
 		return
 	}
@@ -919,7 +1059,7 @@ func handleCamera(w http.ResponseWriter, r *http.Request) {
 	configMutex.RUnlock()
 
 	if !ok {
-		writeErr(w, http.StatusNotFound, "printer not found")
+		writeErr(w, http.StatusNotFound, "That printer is no longer in the Bridge. Reload the page.")
 		return
 	}
 
@@ -935,18 +1075,18 @@ func handleCamera(w http.ResponseWriter, r *http.Request) {
 		ip = mqttpkg.CloudIP(found.Serial)
 	}
 	if found.IsCloud() && ip == "" {
-		writeErr(w, http.StatusServiceUnavailable, "camera needs the printer's LAN address: it is learned from the printer's first cloud report, or set it when adding the printer")
+		writeErr(w, http.StatusServiceUnavailable, "The camera needs the printer's IP address. Wait a minute for the printer to report it, or enter it with the pencil icon.")
 		return
 	}
 	if found.IsCloud() && found.LANCode == "" {
-		writeErr(w, http.StatusServiceUnavailable, "camera needs the printer's LAN access code, which the Bambu account did not report")
+		writeErr(w, http.StatusServiceUnavailable, "The camera needs the printer's access code. Enter the access code from the printer screen with the pencil icon.")
 		return
 	}
 	if useRTSP(found) {
 		rtspCameraStream(w, r, found, ip)
 		return
 	}
-	bambuCameraStream(w, ip, found.LANCode, printerName)
+	bambuCameraStream(w, r, ip, found.LANCode, printerName)
 }
 
 // bambuCameraStream proxies a BambuLab printer camera using the proprietary binary
@@ -966,8 +1106,8 @@ func handleCamera(w http.ResponseWriter, r *http.Request) {
 // Only the A1 and P1 series serve this protocol. The X1 and H2 series stream
 // RTSP on port 322 instead: handleCamera sends those models to rtspCameraStream
 // (camera_rtsp.go) before this function is reached.
-func bambuCameraStream(w http.ResponseWriter, ip, lanCode, printerName string) {
-	proxyBambuCamera(w, net.JoinHostPort(ip, "6000"), lanCode, printerName)
+func bambuCameraStream(w http.ResponseWriter, r *http.Request, ip, lanCode, printerName string) {
+	proxyBambuCamera(w, r, net.JoinHostPort(ip, "6000"), lanCode, printerName)
 }
 
 // bambuFirstFrameTimeout bounds the wait for the first picture. A printer can
@@ -980,64 +1120,59 @@ var (
 	bambuFrameStallTimeout = 30 * time.Second
 )
 
-const bambuCameraNoFrames = "the printer accepted the camera connection but sent no picture. Check the LAN access code. The Bridge camera works with A1 and P1 series printers"
+const bambuCameraNoFrames = "The printer accepted the camera connection but sent no picture. Check the LAN access code on the printer screen and enter it again with the pencil icon."
 
-func proxyBambuCamera(w http.ResponseWriter, addr, lanCode, printerName string) {
-	conn, err := tls.DialWithDialer(
-		&net.Dialer{Timeout: 5 * time.Second},
-		"tcp",
-		addr,
-		&tls.Config{InsecureSkipVerify: true},
-	)
+// bambuCameraNoAnswer is shown when a Bambu Lab printer's camera cannot be
+// reached at all (a missing ffmpeg has its own message, rtspNeedsFFmpeg).
+const bambuCameraNoAnswer = "The camera did not answer. Turn on Liveview on the printer."
+
+// cameraWriteTimeout is how long one picture may take to reach the viewer. A
+// phone that went to sleep stops reading without closing the connection, and
+// without a limit the write blocks forever, holding the printer's one camera
+// session (or an ffmpeg). A variable so tests can shorten it.
+var cameraWriteTimeout = 10 * time.Second
+
+// writeMJPEGFrame sends one picture of a multipart stream, each write limited
+// by cameraWriteTimeout. A ResponseWriter that cannot set a deadline (a test
+// recorder) is written without one.
+func writeMJPEGFrame(w http.ResponseWriter, rc *http.ResponseController, boundary string, frame []byte) error {
+	_ = rc.SetWriteDeadline(time.Now().Add(cameraWriteTimeout))
+	if _, err := fmt.Fprintf(w, "--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", boundary, len(frame)); err != nil {
+		return err
+	}
+	if _, err := w.Write(frame); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprint(w, "\r\n"); err != nil {
+		return err
+	}
+	return rc.Flush()
+}
+
+func proxyBambuCamera(w http.ResponseWriter, r *http.Request, addr, lanCode, printerName string) {
+	stream, err := capture.DialBambu(addr, lanCode)
 	if err != nil {
-		log.Printf("[camera/%s] connect: %v", printerName, err)
-		writeErr(w, http.StatusBadGateway, "camera unavailable")
+		log.Printf("[camera/%s] %v", printerName, err)
+		writeErr(w, http.StatusBadGateway, bambuCameraNoAnswer)
 		return
 	}
-	defer conn.Close()
-
-	// 80-byte binary auth payload, not JSON.
-	auth := make([]byte, 80)
-	binary.LittleEndian.PutUint32(auth[0:4], 0x40)   // magic
-	binary.LittleEndian.PutUint32(auth[4:8], 0x3000) // command
-	// bytes [8:16] remain zero (padding)
-	copy(auth[16:48], []byte("bblp"))  // username field, NUL-padded to 32 bytes
-	copy(auth[48:80], []byte(lanCode)) // password field, NUL-padded to 32 bytes
-
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
-	if _, err := conn.Write(auth); err != nil {
-		log.Printf("[camera/%s] auth write: %v", printerName, err)
-		writeErr(w, http.StatusBadGateway, "camera unavailable")
-		return
-	}
-	reader := bufio.NewReader(conn)
-	hdr := make([]byte, 16)
-	// readJPEG returns the next JPEG frame, skipping non-JPEG payloads (some
-	// frames are metadata, not images).
-	readJPEG := func() ([]byte, error) {
-		for {
-			// 16-byte frame header: bytes [0:4] = LE u32 JPEG payload size.
-			if _, err := io.ReadFull(reader, hdr); err != nil {
-				return nil, fmt.Errorf("header read: %w", err)
-			}
-			frameSize := binary.LittleEndian.Uint32(hdr[0:4])
-			if frameSize == 0 || frameSize > 10<<20 {
-				return nil, fmt.Errorf("invalid frame size %d", frameSize)
-			}
-			frame := make([]byte, frameSize)
-			if _, err := io.ReadFull(reader, frame); err != nil {
-				return nil, fmt.Errorf("frame read: %w", err)
-			}
-			if frameSize >= 2 && frame[0] == 0xFF && frame[1] == 0xD8 {
-				return frame, nil
-			}
+	defer stream.Close()
+	// Reads block on the printer: closing the connection is how a viewer that
+	// left ends the wait.
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-r.Context().Done():
+			stream.Close()
+		case <-done:
 		}
-	}
+	}()
 
 	// Wait for the first picture before answering, so a printer that sends
 	// nothing produces an error the dashboard can show instead of a spinner.
-	conn.SetReadDeadline(time.Now().Add(bambuFirstFrameTimeout))
-	frame, err := readJPEG()
+	stream.SetReadDeadline(time.Now().Add(bambuFirstFrameTimeout))
+	frame, err := stream.Next()
 	if err != nil {
 		log.Printf("[camera/%s] no picture from the printer: %v", printerName, err)
 		writeErr(w, http.StatusBadGateway, bambuCameraNoFrames)
@@ -1049,20 +1184,17 @@ func proxyBambuCamera(w http.ResponseWriter, addr, lanCode, printerName string) 
 	w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary="+boundary)
 	w.Header().Set("Cache-Control", "no-cache, no-store")
 	w.WriteHeader(http.StatusOK)
-	flusher, _ := w.(http.Flusher)
+	rc := http.NewResponseController(w)
 
 	for {
-		fmt.Fprintf(w, "--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", boundary, len(frame))
-		if _, err := w.Write(frame); err != nil {
-			return // client disconnected
+		if err := writeMJPEGFrame(w, rc, boundary, frame); err != nil {
+			return // client disconnected or stopped reading
 		}
-		fmt.Fprint(w, "\r\n")
-		if flusher != nil {
-			flusher.Flush()
-		}
-		conn.SetReadDeadline(time.Now().Add(bambuFrameStallTimeout))
-		if frame, err = readJPEG(); err != nil {
-			log.Printf("[camera/%s] %v", printerName, err)
+		stream.SetReadDeadline(time.Now().Add(bambuFrameStallTimeout))
+		if frame, err = stream.Next(); err != nil {
+			if r.Context().Err() == nil {
+				log.Printf("[camera/%s] %v", printerName, err)
+			}
 			return
 		}
 	}
@@ -1098,6 +1230,15 @@ type redactedPrinter struct {
 	// Plug comes as stored, minus its secrets (local key, password, token).
 	Plug          *config.Plug `json:"plug,omitempty"`
 	PlugSecretSet bool         `json:"plug_secret_set,omitempty"`
+
+	// A user:pass@ login typed into an address is a secret. The addresses above
+	// are shown without it, and these say it is still stored. Saving an address
+	// unchanged keeps the login (resolveConfigUpdate).
+	MoonrakerLoginSet     bool `json:"moonraker_url_login_set,omitempty"`
+	WebcamLoginSet        bool `json:"webcam_url_login_set,omitempty"`
+	PrusaLinkLoginSet     bool `json:"prusalink_url_login_set,omitempty"`
+	HomeAssistantLoginSet bool `json:"home_assistant_url_login_set,omitempty"`
+	OctoPrintLoginSet     bool `json:"octoprint_url_login_set,omitempty"`
 }
 
 // redactedConfig mirrors config.Config with the FoxTrack cloud tokens blanked
@@ -1109,11 +1250,28 @@ type redactedConfig struct {
 	FoxTrack2APIKeySet bool              `json:"foxtrack2_api_key_set"`
 	Printers           []redactedPrinter `json:"printers"`
 	AutoUpdate         bool              `json:"auto_update,omitempty"`
+	ListenLocalOnly    bool              `json:"listen_local_only"`
 	BambuCloud         *redactedCloud    `json:"bambu_cloud,omitempty"`
 	AI                 *redactedAI       `json:"ai,omitempty"`
-	// VirtualPrinter is shown as stored: the key is what the user types into
-	// the slicer, so the dashboard has to be able to show it.
-	VirtualPrinter *config.VirtualPrinter `json:"virtual_printer,omitempty"`
+	// VirtualPrinter is shown without its key; POST /api/virtual-printer/key
+	// returns it for the Show key button.
+	VirtualPrinter *redactedVirtualPrinter `json:"virtual_printer,omitempty"`
+	// SettingsNotSaved is true while the last save failed because the settings
+	// file or its folder is read-only (see settingsNotSaved). It is a live flag,
+	// never stored in config.json.
+	SettingsNotSaved bool `json:"settings_not_saved,omitempty"`
+	// ConfigRecovered is set when config.json was damaged and a backup was
+	// restored at startup (backups_routes.go). Never stored.
+	ConfigRecovered *configRecoveredInfo `json:"config_recovered,omitempty"`
+	// ConfigReset is set when config.json was damaged and nothing could be
+	// restored, so the Bridge started with no printers. Never stored.
+	ConfigReset *configResetInfo `json:"config_reset,omitempty"`
+}
+
+type redactedVirtualPrinter struct {
+	Enabled   bool `json:"enabled,omitempty"`
+	Port      int  `json:"port,omitempty"`
+	APIKeySet bool `json:"api_key_set"`
 }
 
 // redactedAI mirrors config.AI without the provider key, the same way
@@ -1170,14 +1328,14 @@ func redactPrinter(p config.Printer) redactedPrinter {
 		IP:           p.IP,
 		Serial:       p.Serial,
 		LANCodeSet:   p.LANCode != "",
-		MoonrakerURL: p.MoonrakerURL,
+		MoonrakerURL: stripURLLogin(p.MoonrakerURL),
 		APIKeySet:    p.APIKey != "",
-		WebcamURL:    p.WebcamURL,
+		WebcamURL:    stripURLLogin(p.WebcamURL),
 		CameraHidden: p.CameraHidden,
 		Connection:   p.Connection,
 
-		PrusaLinkURL:          p.PrusaLinkURL,
-		HomeAssistantURL:      p.HomeAssistantURL,
+		PrusaLinkURL:          stripURLLogin(p.PrusaLinkURL),
+		HomeAssistantURL:      stripURLLogin(p.HomeAssistantURL),
 		HomeAssistantTokenSet: p.HomeAssistantToken != "",
 		HAStateEntity:         p.HAStateEntity,
 		HAProgressEntity:      p.HAProgressEntity,
@@ -1185,9 +1343,15 @@ func redactPrinter(p config.Printer) redactedPrinter {
 		HABedEntity:           p.HABedEntity,
 		HAFileEntity:          p.HAFileEntity,
 		HARemainingEntity:     p.HARemainingEntity,
-		OctoPrintURL:          p.OctoPrintURL,
+		OctoPrintURL:          stripURLLogin(p.OctoPrintURL),
 		Plug:                  plug,
 		PlugSecretSet:         plugHasSecret(p.Plug),
+
+		MoonrakerLoginSet:     hasURLLogin(p.MoonrakerURL),
+		WebcamLoginSet:        hasURLLogin(p.WebcamURL),
+		PrusaLinkLoginSet:     hasURLLogin(p.PrusaLinkURL),
+		HomeAssistantLoginSet: hasURLLogin(p.HomeAssistantURL),
+		OctoPrintLoginSet:     hasURLLogin(p.OctoPrintURL),
 	}
 }
 
@@ -1227,6 +1391,56 @@ func hasDuplicateName(existing []config.Printer, incoming config.Printer) bool {
 	}
 	return false
 }
+
+// samePrinterIdentity reports whether a and b are the same machine: Bambu Lab
+// (LAN or cloud) by serial number; Klipper, PrusaLink and OctoPrint by kind
+// and address. Home Assistant printers often share one server, so they match
+// only when the address and every entity are the same.
+func samePrinterIdentity(a, b config.Printer) bool {
+	if a.Kind() != b.Kind() {
+		return false
+	}
+	switch a.Kind() {
+	case config.KindBambu:
+		serial := strings.TrimSpace(a.Serial)
+		return serial != "" && strings.EqualFold(serial, strings.TrimSpace(b.Serial))
+	case config.KindHomeAssistant:
+		same := func(x, y string) bool { return strings.TrimSpace(x) == strings.TrimSpace(y) }
+		return identityEndpoint(a) == identityEndpoint(b) &&
+			same(a.HAStateEntity, b.HAStateEntity) && same(a.HAProgressEntity, b.HAProgressEntity) &&
+			same(a.HANozzleEntity, b.HANozzleEntity) && same(a.HABedEntity, b.HABedEntity) &&
+			same(a.HAFileEntity, b.HAFileEntity) && same(a.HARemainingEntity, b.HARemainingEntity)
+	}
+	e := identityEndpoint(a)
+	return e != "" && e == identityEndpoint(b)
+}
+
+// identityEndpoint is printerEndpoint with an address typed without a scheme
+// read as http://, so "10.0.0.5:7125" and "http://10.0.0.5:7125" match.
+func identityEndpoint(p config.Printer) string {
+	e := printerEndpoint(p)
+	if p.Kind() != config.KindBambu && e != "" && !strings.Contains(e, "://") {
+		e = "http://" + e
+	}
+	return e
+}
+
+// alreadyAdded returns the printer in existing that is the same machine as p.
+func alreadyAdded(existing []config.Printer, p config.Printer) (config.Printer, bool) {
+	for _, o := range existing {
+		if samePrinterIdentity(o, p) {
+			return o, true
+		}
+	}
+	return config.Printer{}, false
+}
+
+// duplicatePrinterError refuses a printer that is already saved under another
+// entry. It counts as errDuplicatePrinterName, so it answers 409.
+type duplicatePrinterError struct{ name string }
+
+func (e duplicatePrinterError) Error() string        { return "Already added as \"" + e.name + "\"." }
+func (e duplicatePrinterError) Is(target error) bool { return target == errDuplicatePrinterName }
 
 // previousNameOwner returns the printer that used name before a rename. Print
 // history is filed under current AND previous names, so a printer that takes
@@ -1311,6 +1525,7 @@ func redactConfig(cfg *config.Config) redactedConfig {
 		FoxTrack2APIKeySet: cfg.FoxTrack2APIKey != "",
 		Printers:           make([]redactedPrinter, len(cfg.Printers)),
 		AutoUpdate:         cfg.AutoUpdate,
+		ListenLocalOnly:    cfg.ListenLocalOnly,
 	}
 	for i, p := range cfg.Printers {
 		out.Printers[i] = redactPrinter(p)
@@ -1319,7 +1534,10 @@ func redactConfig(cfg *config.Config) redactedConfig {
 		out.BambuCloud = &redactedCloud{Linked: true, Email: bc.Email, Region: bc.Region, TokenExpiresAt: bc.ExpiresAt}
 	}
 	out.AI = redactAI(cfg.AI)
-	out.VirtualPrinter = cfg.VirtualPrinter
+	if v := cfg.VirtualPrinter; v != nil {
+		out.VirtualPrinter = &redactedVirtualPrinter{Enabled: v.Enabled, Port: v.Port, APIKeySet: v.APIKey != ""}
+	}
+	out.SettingsNotSaved = settingsNotSaved.Load()
 	return out
 }
 
@@ -1460,8 +1678,15 @@ func sameAIProvider(a, b *config.AI) bool {
 // errRefuseClearPrinters is returned when a POST /api/config body would replace a
 // non-empty printer list with an empty one and does not carry
 // "confirm_clear_printers": true. Its message is sent as the 409 response body, so
-// it is written to be understandable by an end user surfacing it in any client.
-var errRefuseClearPrinters = errors.New("This save would remove all of your saved printers, so it was blocked to prevent accidental data loss. Your existing printers were kept. To intentionally remove every printer, delete them individually, or resend this request with \"confirm_clear_printers\": true.")
+// it is written to be understandable by an end user surfacing it in any client
+// (the dashboard shows it as is during a restore). A client that means it sends
+// "confirm_clear_printers": true in the body, or ?confirm_clear_printers=true
+// on /api/config/import.
+var errRefuseClearPrinters = errors.New("This would remove every saved printer, so it was blocked. Your printers were kept.")
+
+// refuseClearPrintersHint is sent next to errRefuseClearPrinters as "hint" in
+// the 409 body, for API clients that mean to remove every printer.
+const refuseClearPrintersHint = `To remove every printer on purpose, send "confirm_clear_printers": true in the body of POST /api/config, or ?confirm_clear_printers=true on POST /api/config/import.`
 
 // resolveConfigUpdate applies a POST /api/config request body to the previous
 // config, enforcing the printer-preservation invariants:
@@ -1502,11 +1727,24 @@ func resolveConfigUpdate(old *config.Config, body []byte) (*config.Config, error
 	if _, ok := raw["auto_update"]; !ok && old != nil {
 		newCfg.AutoUpdate = old.AutoUpdate
 	}
+	// update_channel is a string with no dashboard control yet, so a save from
+	// a dashboard that omits it must keep the stored channel.
+	if _, ok := raw["update_channel"]; !ok && old != nil {
+		newCfg.UpdateChannel = old.UpdateChannel
+	}
+	if _, ok := raw["listen_local_only"]; !ok && old != nil {
+		newCfg.ListenLocalOnly = old.ListenLocalOnly
+	}
+	if _, ok := raw["debug_log"]; !ok && old != nil {
+		newCfg.DebugLog = old.DebugLog
+	}
 	switch {
 	case !printersPresent:
-		// Partial update: never touch printers. Copy so old is never aliased.
+		// Partial update: never touch printers. A deep copy, so old is never
+		// aliased: applyStoredSecrets normalizes each printer's Plug, and a
+		// shared Plug would be rewritten under readers holding old.
 		if old != nil {
-			newCfg.Printers = append([]config.Printer(nil), old.Printers...)
+			newCfg.Printers = old.Clone().Printers
 		}
 	case len(newCfg.Printers) == 0 && old != nil && len(old.Printers) > 0 && !meta.ConfirmClearPrinters:
 		return nil, errRefuseClearPrinters
@@ -1527,6 +1765,9 @@ func resolveConfigUpdate(old *config.Config, body []byte) (*config.Config, error
 			return nil, err
 		}
 	}
+	if old != nil {
+		keepPrinterURLLogins(&newCfg, old) // the dashboard sees addresses without their login
+	}
 	applyStoredSecrets(&newCfg, old)
 	if printersPresent {
 		assignMissingIDs(newCfg.Printers) // genuinely new printers get their ID now
@@ -1535,6 +1776,8 @@ func resolveConfigUpdate(old *config.Config, body []byte) (*config.Config, error
 		newCfg.APIKey, newCfg.FoxTrack2APIKey = "", ""
 	}
 	config.KeepFeatureBlocks(&newCfg, old)
+	// Keys this build does not know (written by a newer one) stay as they were.
+	config.CarryUnknown(&newCfg, old)
 	return &newCfg, nil
 }
 
@@ -1546,18 +1789,20 @@ func handleConfig(w http.ResponseWriter, r *http.Request) {
 	case "GET":
 		configMutex.RLock()
 		defer configMutex.RUnlock()
-		json.NewEncoder(w).Encode(redactConfig(configStore))
+		out := redactConfig(configStore)
+		out.ConfigRecovered = recoveredInfo()
+		out.ConfigReset = configResetState()
+		json.NewEncoder(w).Encode(out)
 	case "POST":
 		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		configMutex.Lock()
-		oldCfg := configStore
-		newCfg, err := resolveConfigUpdate(oldCfg, body)
+		ch, err := changeConfig(func(old *config.Config) (*config.Config, error) {
+			return resolveConfigUpdate(old, body)
+		})
 		if err != nil {
-			configMutex.Unlock()
 			if errors.Is(err, errRefuseClearPrinters) || errors.Is(err, errDuplicatePrinterName) {
 				writeErr(w, http.StatusConflict, err.Error())
 			} else {
@@ -1565,11 +1810,9 @@ func handleConfig(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		configStore = newCfg
-		snapshot := newCfg.Clone()
-		configMutex.Unlock()
+		oldCfg, snapshot, saveErr := ch.Old, ch.Saved, ch.SaveErr
+		logging.SetConfigDebug(snapshot.DebugLog)
 		syncPrinterConnections(oldCfg, snapshot)
-		saveErr := config.SaveConfig(snapshot)
 		if oldCfg == nil || oldCfg.FoxTrack2APIKey != snapshot.FoxTrack2APIKey {
 			// A new or removed token: the old token's refusals no longer apply.
 			webhook.ResetRelayHealth()
@@ -1622,6 +1865,7 @@ func handlePrinters(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		normalizePrinterAddresses(&p) // stored as a full URL, or a bare Bambu IP
 		if p.IsCloud() {
 			// Network lookup (cached, paced) happens before the lock is taken.
 			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
@@ -1649,25 +1893,31 @@ func handlePrinters(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		configMutex.Lock()
-		if hasDuplicateName(configStore.Printers, p) {
-			configMutex.Unlock()
-			writeErr(w, http.StatusConflict, fmt.Sprintf("a printer named %q already exists; printer names must be unique", p.Name))
+		ch, err := editConfig(func(next *config.Config) error {
+			// The same machine saved twice would open two connections to it.
+			if dup, ok := alreadyAdded(next.Printers, p); ok {
+				return &configRefusal{http.StatusConflict, duplicatePrinterError{name: dup.Name}.Error()}
+			}
+			if hasDuplicateName(next.Printers, p) {
+				return &configRefusal{http.StatusConflict, fmt.Sprintf("You already have a printer named %q. Choose a different name.", p.Name)}
+			}
+			if owner, ok := previousNameOwner(next.Printers, p.Name); ok {
+				return &configRefusal{http.StatusConflict, fmt.Sprintf("%q is an old name of printer %q, and its print history is filed under that name; choose another name", p.Name, owner)}
+			}
+			// Server-generated only: a client-supplied id is never trusted on
+			// create, so "generated once on creation" is an actual guarantee.
+			p.ID = config.NewPrinterID()
+			// next is a copy with its own printer list: an append cannot write
+			// into the array the stored config shares with readers.
+			next.Printers = append(next.Printers, p)
+			return nil
+		})
+		var refusal *configRefusal
+		if errors.As(err, &refusal) {
+			writeErr(w, refusal.status, refusal.msg)
 			return
 		}
-		if owner, ok := previousNameOwner(configStore.Printers, p.Name); ok {
-			configMutex.Unlock()
-			writeErr(w, http.StatusConflict, fmt.Sprintf("%q is an old name of printer %q, and its print history is filed under that name; choose another name", p.Name, owner))
-			return
-		}
-		// Server-generated only: a client-supplied id is never trusted on
-		// create, so "generated once on creation" is an actual guarantee.
-		p.ID = config.NewPrinterID()
-		configStore.Printers = append(configStore.Printers, p)
-		cfg := configStore.Clone()
-		configMutex.Unlock()
-
-		saveErr := config.SaveConfig(cfg)
+		cfg, saveErr := ch.Saved, ch.SaveErr
 		if p.IsCloud() {
 			syncCloud(cfg)
 		} else if isBambuPrinterConfig(p) {
@@ -1721,37 +1971,41 @@ func handlePrinterByName(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "missing printer id or name")
 			return
 		}
-		configMutex.Lock()
-		matchByID := false
-		for _, p := range configStore.Printers {
-			if p.ID != "" && p.ID == token {
-				matchByID = true
-				break
+		var snapshot config.Printer
+		ch, err := editConfig(func(next *config.Config) error {
+			matchByID := false
+			for _, p := range next.Printers {
+				if p.ID != "" && p.ID == token {
+					matchByID = true
+					break
+				}
 			}
-		}
-		var matched *config.Printer
-		for i := range configStore.Printers {
-			matches := configStore.Printers[i].Name == token
-			if matchByID {
-				matches = configStore.Printers[i].ID == token
+			var matched *config.Printer
+			for i := range next.Printers {
+				matches := next.Printers[i].Name == token
+				if matchByID {
+					matches = next.Printers[i].ID == token
+				}
+				if matches {
+					matched = &next.Printers[i]
+					break
+				}
 			}
-			if matches {
-				matched = &configStore.Printers[i]
-				break
+			if matched == nil {
+				return &configRefusal{http.StatusNotFound, "printer not found"}
 			}
-		}
-		if matched == nil {
-			configMutex.Unlock()
-			writeErr(w, http.StatusNotFound, "printer not found")
+			matched.CameraHidden = *pb.CameraHidden
+			snapshot = *matched
+			return nil
+		})
+		var refusal *configRefusal
+		if errors.As(err, &refusal) {
+			writeErr(w, refusal.status, refusal.msg)
 			return
 		}
-		matched.CameraHidden = *pb.CameraHidden
-		snapshot := *matched
-		cfg := configStore.Clone()
-		configMutex.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		if err := config.SaveConfig(cfg); err != nil {
-			writeErr(w, http.StatusInternalServerError, "failed to save config")
+		if ch.SaveErr != nil {
+			writeSaveFailed(w, ch.SaveErr)
 			return
 		}
 		json.NewEncoder(w).Encode(redactPrinter(snapshot))
@@ -1767,58 +2021,65 @@ func handlePrinterByName(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	configMutex.Lock()
-	matchByID := false
-	for _, p := range configStore.Printers {
-		if p.ID != "" && p.ID == token {
-			matchByID = true
-			break
-		}
-	}
-	if !matchByID {
-		// A name two printers share does not say which one to delete.
-		sameName := 0
-		for _, p := range configStore.Printers {
-			if p.Name == token {
-				sameName++
-			}
-		}
-		if sameName > 1 {
-			configMutex.Unlock()
-			writeErr(w, http.StatusConflict, "Two printers have this name. Rename one of them first.")
-			return
-		}
-	}
 	var removedNames []string
 	removedIDs := map[string]bool{}
-	printers := configStore.Printers[:0]
-	for _, p := range configStore.Printers {
-		matches := p.Name == token
-		if matchByID {
-			matches = p.ID == token
-		}
-		if matches {
-			removedNames = append(removedNames, p.Name)
-			if p.ID != "" {
-				removedIDs[p.ID] = true
+	ch, err := editConfig(func(next *config.Config) error {
+		matchByID := false
+		for _, p := range next.Printers {
+			if p.ID != "" && p.ID == token {
+				matchByID = true
+				break
 			}
-			continue
 		}
-		printers = append(printers, p)
-	}
-	if len(removedNames) == 0 {
-		// Nothing matched: leave the stored list exactly as it was (the
-		// compaction above is a no-op in that case) and say so, rather than
-		// reporting a delete that never happened.
-		configMutex.Unlock()
-		writeErr(w, http.StatusNotFound, "printer not found")
+		if !matchByID {
+			// A name two printers share does not say which one to delete.
+			sameName := 0
+			for _, p := range next.Printers {
+				if p.Name == token {
+					sameName++
+				}
+			}
+			if sameName > 1 {
+				return &configRefusal{http.StatusConflict, "Two printers have this name. Rename one of them first."}
+			}
+		}
+		printers := make([]config.Printer, 0, len(next.Printers))
+		for _, p := range next.Printers {
+			matches := p.Name == token
+			if matchByID {
+				matches = p.ID == token
+			}
+			if matches {
+				removedNames = append(removedNames, p.Name)
+				if p.ID != "" {
+					removedIDs[p.ID] = true
+				}
+				continue
+			}
+			printers = append(printers, p)
+		}
+		if len(removedNames) == 0 {
+			// Nothing matched: leave the stored config exactly as it was and say
+			// so, rather than reporting a delete that never happened.
+			return &configRefusal{http.StatusNotFound, "printer not found"}
+		}
+		// A copy of config.json as it is now, so a delete made by mistake can be
+		// undone. A failed copy is logged and never stops the delete.
+		if path, err := backup.SnapshotConfig(config.ConfigDir(), "delete", time.Now()); err != nil {
+			log.Printf("[config] config.json copy before deleting a printer (%q) did not complete cleanly: %v", path, err)
+		} else if path != "" {
+			log.Printf("[config] config.json copied to %s before deleting %s", path, strings.Join(removedNames, ", "))
+		}
+		next.Printers = printers
+		forgetPrinterIDs(next, removedIDs)
+		return nil
+	})
+	var refusal *configRefusal
+	if errors.As(err, &refusal) {
+		writeErr(w, refusal.status, refusal.msg)
 		return
 	}
-	configStore.Printers = printers
-	forgetPrinterIDs(configStore, removedIDs)
-	cfg := configStore.Clone()
-	configMutex.Unlock()
-	saveErr := config.SaveConfig(cfg)
+	cfg, saveErr := ch.Saved, ch.SaveErr
 	if saveErr == nil {
 		queueForget(removedIDs) // a delete that was not saved comes back on restart, with its queue
 	}
@@ -1951,11 +2212,12 @@ func applyPrinterEdit(old *config.Config, token string, edit printerEdit, busy f
 		// The Bambu account supplies the serial and the access code. Only the
 		// camera address belongs to the user, and it may be cleared.
 		if edit.IP != nil {
-			p.IP = strings.TrimSpace(*edit.IP)
+			p.IP = bareHost(*edit.IP)
 		}
 	case isBambuPrinterConfig(*p):
 		if edit.IP != nil {
-			v, err := required(edit.IP, "IP address")
+			ip := bareHost(*edit.IP)
+			v, err := required(&ip, "IP address")
 			if err != nil {
 				return nil, -1, err
 			}
@@ -1977,7 +2239,7 @@ func applyPrinterEdit(old *config.Config, token string, edit printerEdit, busy f
 			if err != nil {
 				return nil, -1, err
 			}
-			p.PrusaLinkURL = v
+			p.PrusaLinkURL = editedURL(v, p.PrusaLinkURL)
 		}
 		if edit.APIKey != nil && strings.TrimSpace(*edit.APIKey) != "" {
 			p.APIKey = strings.TrimSpace(*edit.APIKey)
@@ -1991,7 +2253,7 @@ func applyPrinterEdit(old *config.Config, token string, edit printerEdit, busy f
 			if err != nil {
 				return nil, -1, err
 			}
-			p.OctoPrintURL = v
+			p.OctoPrintURL = editedURL(v, p.OctoPrintURL)
 		}
 		if edit.APIKey != nil && strings.TrimSpace(*edit.APIKey) != "" {
 			p.APIKey = strings.TrimSpace(*edit.APIKey)
@@ -2011,6 +2273,9 @@ func applyPrinterEdit(old *config.Config, token string, edit printerEdit, busy f
 				v, err := required(f.in, f.label)
 				if err != nil {
 					return nil, -1, err
+				}
+				if f.out == &p.HomeAssistantURL {
+					v = editedURL(v, p.HomeAssistantURL)
 				}
 				*f.out = v
 			}
@@ -2036,13 +2301,23 @@ func applyPrinterEdit(old *config.Config, token string, edit printerEdit, busy f
 			if err != nil {
 				return nil, -1, err
 			}
-			p.MoonrakerURL = v
+			p.MoonrakerURL = editedURL(v, p.MoonrakerURL)
 		}
 		if edit.APIKey != nil && strings.TrimSpace(*edit.APIKey) != "" {
 			p.APIKey = strings.TrimSpace(*edit.APIKey)
 		}
 		if edit.WebcamURL != nil {
 			p.WebcamURL = strings.TrimSpace(*edit.WebcamURL)
+		}
+	}
+	// An edit that points this printer at another saved printer's machine
+	// would open a second connection to it. An edit that keeps the serial or
+	// address passes, even where an older config already holds such a pair.
+	if !samePrinterIdentity(old.Printers[idx], *p) {
+		for i, o := range cfg.Printers {
+			if i != idx && samePrinterIdentity(o, *p) {
+				return nil, -1, duplicatePrinterError{name: o.Name}
+			}
 		}
 	}
 	// A secret that was not typed again is kept only while it still goes to
@@ -2059,7 +2334,13 @@ func applyPrinterEdit(old *config.Config, token string, edit printerEdit, busy f
 		p.HomeAssistantToken = ""
 	}
 	prev := old.Printers[idx]
-	keepPrinterSecrets(p, prev)
+	// Both sides are compared with their addresses normalised: a printer saved
+	// by an older version can hold "10.0.0.5:7125", which the dashboard now
+	// sends back as "http://10.0.0.5:7125", and the same machine must keep its
+	// key. Only the kept secrets are copied back; p's addresses stay as edited.
+	cmp := withAddressesNormalized(*p)
+	keepPrinterSecrets(&cmp, withAddressesNormalized(prev))
+	p.LANCode, p.APIKey, p.HomeAssistantToken = cmp.LANCode, cmp.APIKey, cmp.HomeAssistantToken
 	// keepPrinterSecrets drops a secret whose machine changed. Where a blank
 	// secret leaves the printer unusable, refuse the edit instead of saving it
 	// (Klipper's key is optional, so it is not checked).
@@ -2137,11 +2418,14 @@ func handleEditPrinter(w http.ResponseWriter, r *http.Request, token string) {
 	}
 	busy := printingPrinterNames()
 
-	configMutex.Lock()
-	oldCfg := configStore
-	newCfg, idx, err := applyPrinterEdit(oldCfg, token, edit, func(name string) bool { return busy[name] })
+	var idx int
+	ch, err := changeConfig(func(old *config.Config) (*config.Config, error) {
+		var next *config.Config
+		var err error
+		next, idx, err = applyPrinterEdit(old, token, edit, func(name string) bool { return busy[name] })
+		return next, err
+	})
 	if err != nil {
-		configMutex.Unlock()
 		status := http.StatusBadRequest
 		switch {
 		case errors.Is(err, errPrinterNotFound):
@@ -2153,13 +2437,10 @@ func handleEditPrinter(w http.ResponseWriter, r *http.Request, token string) {
 		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
 	}
-	before := oldCfg.Printers[idx]
-	configStore = newCfg
-	snapshot := newCfg.Clone()
-	configMutex.Unlock()
-
+	before := ch.Old.Printers[idx]
+	snapshot := ch.Saved
 	after := snapshot.Printers[idx]
-	saveErr := config.SaveConfig(snapshot)
+	saveErr := ch.SaveErr
 	reconnectEditedPrinter(before, after, snapshot)
 	plugs.Sync(snapshot.Printers)
 	if saveErr != nil {
@@ -2323,7 +2604,9 @@ func printerIsBambu(name string) bool {
 	return false
 }
 
-// handleHistory returns all print history records as JSON.
+// handleHistory returns one page of the print history, newest first, without
+// temperature samples: GET /api/history?offset=&limit=&printer=
+// The reply is {records, total, offset, limit, pending[, costs, currency]}.
 func handleHistory(w http.ResponseWriter, r *http.Request) {
 	jsonHeaders(w)
 	if r.Method == "OPTIONS" {
@@ -2333,7 +2616,8 @@ func handleHistory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	records, err := history.Load()
+	offset, limit, printer := historyPageParams(r)
+	records, total, err := history.Page(offset, limit, printer)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
@@ -2341,7 +2625,10 @@ func handleHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	// costs[i] prices records[i] with the Costs settings; currency is what
 	// the user typed. Both are empty until prices are set.
-	out := map[string]interface{}{"records": records}
+	out := map[string]interface{}{
+		"records": records, "total": total, "offset": offset, "limit": limit,
+		"pending": history.PendingCount(),
+	}
 	configMutex.RLock()
 	if c := configStore.Costs; c != nil {
 		bs := make([]costs.Breakdown, len(records))
@@ -2427,9 +2714,56 @@ func isBambuPrinterConfig(p config.Printer) bool {
 	return strings.TrimSpace(p.LANCode) != ""
 }
 
+// autoUpdateIdleWait is how long an automatic restart waits for pending acks
+// and print_file jobs to finish.
+const autoUpdateIdleWait = 30 * time.Minute
+
+// waitForIdleBeforeRestart waits up to max for the command acks and print jobs
+// to finish, so an update never cuts a result ack or a file transfer short.
+// It reports whether the Bridge is idle.
+func waitForIdleBeforeRestart(max time.Duration) bool {
+	deadline := time.Now().Add(max)
+	for printJobs.pendingWork() > 0 {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(5 * time.Second)
+	}
+	return true
+}
+
 // autoUpdateLoop runs in the background and applies updates automatically when
 // the AutoUpdate setting is enabled. It waits 2 minutes on startup (so the
 // user has a chance to disable it if needed), then checks every hour.
+// Seams for tests.
+var (
+	updateHasPending = update.HasPendingRestart
+	updateRestart    = update.RestartToApply
+	exitAfterUpdate  = func() { time.Sleep(700 * time.Millisecond); os.Exit(0) }
+)
+
+// applyStagedUpdate restarts into a staged update once no ack or print job is
+// pending. It reports false, leaving the update staged, when the Bridge is
+// still busy after idleWait: the loop then tries again on its next pass
+// instead of installing a second time.
+func applyStagedUpdate(idleWait time.Duration) bool {
+	if !waitForIdleBeforeRestart(idleWait) {
+		log.Printf("[auto-update] update staged; not restarting while an ack or a print job is pending, will try again")
+		return false
+	}
+	log.Printf("[auto-update] update staged; restarting to apply it")
+	// Separate hooks (outbox flush, instance lock release) run after the idle
+	// wait above and are undone if the restart fails.
+	lifecycle.RunPreRestart(preRestartTimeout)
+	if err := updateRestart(); err != nil {
+		lifecycle.RunRestartAborted()
+		log.Printf("[auto-update] restart failed: %v", err)
+		return false
+	}
+	exitAfterUpdate()
+	return true
+}
+
 func autoUpdateLoop() {
 	time.Sleep(2 * time.Minute)
 	loggedReadOnly := false
@@ -2453,6 +2787,10 @@ func autoUpdateLoop() {
 				log.Printf("[auto-update] unavailable in this environment: the binary location is read-only; update by pulling a new image or replacing the binary")
 				loggedReadOnly = true
 			}
+		} else if enabled && updateHasPending() {
+			// Staged on an earlier pass but the Bridge was busy: do not check
+			// or install again (StartInstall refuses), just try the restart.
+			applyStagedUpdate(autoUpdateIdleWait)
 		} else if enabled {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			result, err := update.CheckLatest(ctx)
@@ -2467,13 +2805,7 @@ func autoUpdateLoop() {
 				if err != nil {
 					log.Printf("[auto-update] install failed: %v", err)
 				} else {
-					log.Printf("[auto-update] update staged; restarting to apply %s", result.LatestVersion)
-					if err := update.RestartToApply(); err != nil {
-						log.Printf("[auto-update] restart failed: %v", err)
-					} else {
-						time.Sleep(700 * time.Millisecond)
-						os.Exit(0)
-					}
+					applyStagedUpdate(autoUpdateIdleWait)
 				}
 			} else if !result.Available {
 				log.Printf("[auto-update] already up to date (%s)", result.CurrentVersion)

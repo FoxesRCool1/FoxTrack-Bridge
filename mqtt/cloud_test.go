@@ -97,7 +97,7 @@ func TestCloudSerialFromTopic(t *testing.T) {
 
 func TestSetCloudPrinters_NoSessionStaysOffline(t *testing.T) {
 	printers := []Printer{{Name: "Cloudy", Serial: "S1"}}
-	SetCloudPrinters(nil, printers, nil)
+	SetCloudPrinters(nil, printers, nil, CloudProblemNotLinked)
 	if st := GetCloudStatus(); st.State != CloudStateOff {
 		t.Errorf("state = %q, want off", st.State)
 	}

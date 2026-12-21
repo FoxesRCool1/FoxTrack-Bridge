@@ -41,7 +41,7 @@
         .logo-dark { display: none; }
         [data-theme="ink"] .logo-light { display: none; }
         [data-theme="ink"] .logo-dark { display: block; }
-        h1 { font-family: 'Cormorant Garamond', 'Times New Roman', Georgia, serif; font-weight: 500; font-size: 1.5rem; line-height: 1.15; margin: 0; text-wrap: balance; }
+        h1 { font-family: 'Cormorant Garamond', 'Times New Roman', Georgia, serif; font-variant-numeric: lining-nums; font-weight: 500; font-size: 1.5rem; line-height: 1.15; margin: 0; text-wrap: balance; }
         p { margin: .375rem 0 0; font-size: .875rem; color: var(--text-2); line-height: 1.45; }
         label { display: block; margin: 1.25rem 0 .375rem; font-size: .75rem; font-weight: 500; color: var(--text-2); }
         input[type=password] { display: block; width: 100%; height: 2.75rem; padding: 0 .75rem; border-radius: var(--radius); border: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; font-size: 1rem; outline: none; }
@@ -54,6 +54,7 @@
         button:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
         .error { min-height: 1.25rem; margin-top: .75rem; font-size: .8125rem; color: var(--danger); }
         .help { margin-top: 1.25rem; font-size: .75rem; }
+        .help a { color: var(--accent); text-underline-offset: .2em; }
         code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; background: var(--panel); border-radius: 4px; padding: .05rem .3rem; white-space: nowrap; }
     </style>
 </head>
@@ -72,7 +73,7 @@
             <button id="go" type="submit">Sign in</button>
             <div id="err" class="error" role="alert" aria-live="polite"></div>
         </form>
-        <p class="help">Forgot it? Stop the Bridge, run it once with <code>--reset-password</code>. <span>Then start it again as usual.</span></p>
+        <p class="help">Forgot it? <span data-i18n-html>Stop the Bridge, run it once with <code>--reset-password</code>, then start it again.</span> <a href="https://github.com/FoxesRCool1/FoxTrack-Bridge#forgot-password" target="_blank" rel="noopener">Steps in the README</a></p>
     </main>
 <script>
 // Translations for the pages that open without signing in. The dashboard's own
@@ -98,6 +99,16 @@
         if (!m) return;
         map = m;
         document.documentElement.lang = lang;
+        // A sentence with an element inside (<code>): the element is {0} in the key.
+        document.querySelectorAll('[data-i18n-html]').forEach(function (el) {
+            var parts = [], key = '';
+            el.childNodes.forEach(function (c) {
+                if (c.nodeType === 3) key += c.nodeValue;
+                else if (c.nodeType === 1) { key += '{' + parts.length + '}'; parts.push(c.outerHTML); }
+            });
+            var tr = m[key.replace(/\s+/g, ' ').trim()];
+            if (tr) el.innerHTML = tr.replace(/\{(\d)\}/g, function (_, i) { return parts[i] || ''; });
+        });
         var walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), n;
         while ((n = walk.nextNode())) {
             if (n.parentNode.closest('code, script, style')) continue;
@@ -129,10 +140,10 @@
                 const raw = (await res.text()).trim();
                 let msg = raw;
                 try { msg = JSON.parse(raw).error || raw; } catch (_) {}
-                err.textContent = msg || T('Sign-in failed.');
+                err.textContent = msg ? T(msg) : T('Sign-in failed. Try again.');
                 pw.select();
             } catch (_) {
-                err.textContent = T('The Bridge did not answer. Is it still running?');
+                err.textContent = T("Can't reach the Bridge. Is it still running?");
             }
             go.disabled = false; go.textContent = T('Sign in');
         });

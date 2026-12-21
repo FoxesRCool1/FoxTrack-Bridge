@@ -92,7 +92,7 @@ function csMount(section) {
 
 <div class="cs-spend">
   <div class="flex items-center justify-between gap-3">
-    <h3 class="font-heading text-lg font-medium leading-tight flex items-center gap-1">Spending ${tip('A print adds to the filament figure when the printer reports its weight or length, and to the energy figure when it has a smart plug with a meter. Anything else counts as 0.', 'About spending')}</h3>
+    <h3 class="font-heading text-lg font-medium leading-tight flex items-center gap-1">Spending ${tip('A print adds to the filament figure when the printer reports its weight or length, and to the electricity figure when it has a smart plug with a meter. Anything else counts as 0.', 'About spending')}</h3>
     <div class="select-wrap cs-days">
       <label for="csDays" class="sr-only">Period</label>
       <select id="csDays" class="field">
@@ -160,7 +160,7 @@ async function csSave() {
         if (!name) return fail('Give each price a material name.');
         const price = csPrice(text);
         if (Number.isNaN(price)) return fail('Enter prices as numbers, like 20 or 0.30.');
-        if (name in materials) return fail(name + ' is listed twice.');
+        if (name in materials) return fail(fill('{0} is listed twice. Remove one.', name));
         if (text.trim() !== '') materials[name] = price;
     }
     const btn = s.querySelector('#csSave');
@@ -190,7 +190,7 @@ async function csSummary() {
         cs.currency = d.currency || cs.currency;
         const stat = (v, l) => '<div><span class="cs-v">' + escHtml(v) + '</span><span class="cs-l">' + l + '</span></div>';
         const row = (name, t, first) => '<div class="cs-row"' + (first ? ' style="border-top:0"' : '') + '>'
-            + '<p class="text-sm font-medium truncate">' + escHtml(name) + '</p>'
+            + '<p class="text-sm font-medium wrap-any">' + escHtml(name) + '</p>'
             + '<div class="cs-stats">' + stat(csNum(t.prints), t.prints === 1 ? 'print' : 'prints') + stat(csGrams(t.grams), 'filament')
             + stat(csNum(t.kwh, 2), 'kWh') + stat(csMoney(t.cost), 'cost') + '</div></div>';
         if (!d.printers.length) {

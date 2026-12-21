@@ -3,6 +3,7 @@ package mqttexport
 import (
 	"encoding/json"
 	"log"
+	"reflect"
 	"sort"
 	"sync"
 	"time"
@@ -44,7 +45,7 @@ func (e *Exporter) Apply(c config.MQTTExport) {
 	e.applyMu.Lock()
 	defer e.applyMu.Unlock()
 	if old := e.cur; old != nil {
-		if old.cfg == c {
+		if reflect.DeepEqual(old.cfg, c) {
 			return
 		}
 		e.mu.Lock()
@@ -177,7 +178,11 @@ func (s *session) onConnect(c paho.Client) {
 	s.readyAt = time.Now().Add(settleAfter)
 	s.mu.Unlock()
 	c.Publish(availabilityTopic(s.cfg), 1, true, "online")
-	c.Subscribe(commandFilter(s.cfg), 1, s.onCommand)
+	// Not subscribed at all when commands are off: the broker can then send
+	// nothing that runs on a printer.
+	if s.cfg.CommandsAllowed() {
+		c.Subscribe(commandFilter(s.cfg), 1, s.onCommand)
+	}
 	c.Subscribe(sweepFilter(s.cfg), 1, s.onConfig)
 }
 

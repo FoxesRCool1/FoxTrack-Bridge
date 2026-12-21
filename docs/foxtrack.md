@@ -59,16 +59,14 @@ needs.
 Within a few seconds, each printer shows up in FoxTrack on the **Printers** page:
 
 - The **Live** view shows a tile for every printer the Bridge reports.
-- The **Fleet** view lists new ones at the bottom under **Detected on your
-  network, not linked**.
+- The **Bridge devices to link** section lists new ones.
 
 To link one, pick a FoxTrack printer in its **Link to printer…** menu. A linked
 printer shows live status, the camera and the controls in its detail view. You
 can change or remove the link later from the printer's **Bridge device**
 section.
 
-If you have not added the printer in FoxTrack yet, add it under **Fleet** first,
-then link it.
+If the printer is not in FoxTrack yet, choose **Add as new printer**.
 
 ## I already have printers in FoxTrack
 
@@ -102,10 +100,7 @@ Good to know:
   address.
 - **Renaming a printer is safe.** FoxTrack keeps the link and shows the new name.
   A Bambu Lab printer is followed by its serial number, a Klipper, PrusaLink,
-  OctoPrint or Home Assistant printer by a fixed ID the Bridge gives it. The
-  Bridge sends the printer's current name as X-Printer-Legacy-Id so FoxTrack
-  can re-key a printer it already has under that name; the header is blank when
-  the name is longer than 128 bytes.
+  OctoPrint or Home Assistant printer by a fixed ID the Bridge gives it.
 - **Print history in the Bridge** from before a rename stays with the printer.
 - **You cannot rename a printer during a print.** Finish or stop the print first.
   You can change the IP address at any time.
@@ -120,11 +115,10 @@ linked yet. So unlink the old device first:
 
 1. In FoxTrack, open **Printers** and click the printer.
 2. In its **Bridge device** section, choose **Unlinked**.
-3. In the **Fleet** view, find the new device under **Detected on your network,
-   not linked**, and link it to the printer.
+3. Under **Bridge devices to link**, find the new device and link it to the
+   printer.
 
-The old device stays under **Detected on your network, not linked** and shows as
-offline. An owner or admin can clear it with its **Remove** button. The button
+The old device stays under **Bridge devices to link** and shows as offline. An owner or admin can clear it with its **Remove** button. The button
 appears once the device is offline. Its print history in FoxTrack stays.
 
 ## Print a file from FoxTrack
@@ -134,10 +128,9 @@ a product variant in FoxTrack and press **Print**. The Bridge does the rest:
 
 1. **Accepts the job.** FoxTrack hands the Bridge a `print_file` command. The
    Bridge tells FoxTrack it has taken it (status `running`), so no other Bridge
-   picks it up. FoxTrack fails a job that takes longer than 15 minutes, and so
-   does the Bridge (after 14).
+   picks it up. FoxTrack fails a job after 15 minutes, or longer for a large file. The Bridge gives up a few minutes before FoxTrack does.
 2. **Checks it can run.** The file type must fit the printer: a Bambu Studio
-   `.gcode.3mf` for a Bambu Lab printer, a `.gcode` file for a Klipper or PrusaLink printer.
+   `.gcode.3mf` for a Bambu Lab printer, Klipper, PrusaLink or OctoPrint for a `.gcode` (PrusaLink takes plain `.gcode`, not `.bgcode`).
    Only one file at a time can be sent to a printer.
 3. **Downloads the file** from a link FoxTrack signs for 15 minutes, then checks
    its size and checksum (SHA-256). A file over 60 MB is refused. The link must
@@ -145,7 +138,8 @@ a product variant in FoxTrack and press **Print**. The Bridge does the rest:
    does not follow redirects. Two jobs for the same file share one download.
 4. **Sends it to the printer and starts it.**
    - **Bambu Lab:** over the printer's FTPS port, then an MQTT start command. The
-     printer needs **LAN Only Mode** and **Developer Mode**, the same setup as
+     printer needs **LAN Only Mode** and **Developer Mode** (next to LAN Only
+     Mode on 2025 firmware, under About on older firmware), the same setup as
      pause and stop. It does not work over Bambu Cloud. Every file is stored on
      the printer under the same name, `foxtrack-print.gcode.3mf`, so the SD card
      does not fill up; the printer screen shows your file's name. The Bridge
@@ -210,9 +204,9 @@ Click **Camera** on a printer's card to see a live picture.
 
 **Bambu Lab:** the Bridge reads the camera of **A1, A1 mini, P1P and P1S**
 printers directly. The X1, H2 and P2S series stream over RTSP, which needs
-ffmpeg on the machine running the Bridge (see the README's Cameras section).
+ffmpeg on the machine running the Bridge (see Bambu Lab under Setup guides in the README).
 
-**Klipper:** the Bridge finds the webcam through Moonraker. If that does not
+**Klipper:** the Bridge tries common webcam addresses. If that does not
 work, set **Webcam URL** on the printer (click the pencil icon).
 
 ### In FoxTrack
@@ -228,7 +222,7 @@ FoxTrack shows a camera picture in two ways:
   does not update. For Klipper printers, the Bridge sends snapshots only when
   **Webcam URL** is set on the printer.
 
-With a dashboard password set (Settings, Security), FoxTrack can no longer talk
+With a dashboard password set (Settings, Security and sharing), FoxTrack can no longer talk
 to the Bridge directly from your browser. Live pictures stop, and pause, resume
 and stop go through FoxTrack's command queue instead, which takes a few seconds
 longer. Snapshots and everything else keep working.
@@ -239,7 +233,8 @@ longer. Snapshots and everything else keep working.
 
 - Open **Settings** in the Bridge and read the line under **Bridge token**. It
   says **Connected to FoxTrack.** when the token works. Older installs also show
-  a **FoxTrack (legacy)** field: the token belongs in **Bridge token**, not there.
+  a **FoxTrack token (legacy)** field: the token belongs in **Bridge token**,
+  not there.
 - Check that the Bridge is running, and that the printer shows status in the
   Bridge dashboard.
 - If the Bridge dashboard shows a warning that FoxTrack rejected the token, the
@@ -248,8 +243,9 @@ longer. Snapshots and everything else keep working.
 
 ### The camera keeps loading or says "Camera unavailable"
 
-1. **Check the printer model.** For Bambu Lab, only the A1 and P1 series work
-   today (see [Cameras](#cameras)).
+1. **Check the printer model.** A1 and P1 cameras work as is. X1, H2 and P2S
+   cameras need ffmpeg on the computer running the Bridge, with Liveview on in
+   the printer's settings (see [Cameras](#cameras)).
 2. **Check the LAN access code.** It changes when you turn LAN mode off and on
    again. Copy the code from the printer screen, click the pencil icon, and paste
    the new code.
@@ -269,7 +265,7 @@ FoxTrack sends the command to the Bridge, and the Bridge picks it up within a fe
 seconds (up to 30 seconds if the page was only just opened). FoxTrack then shows
 the result under the buttons.
 
-- **The buttons are greyed out.** FoxTrack has not heard from the printer for 90
+- **The buttons are grayed out.** FoxTrack has not heard from the printer for 90
   seconds, so it shows as offline. Check that the Bridge is running and that the
   printer shows status in the Bridge dashboard.
 - **FoxTrack says the Bridge did not pick the command up in time.** A command
@@ -283,7 +279,7 @@ the result under the buttons.
 Your FoxTrack plan limits how many Bridge printers a workspace can have (5 on
 Pro, unlimited on Farm). Printers you renamed or removed still count while
 their old device is in FoxTrack. In FoxTrack, open **Printers**, find the old
-device under **Detected on your network, not linked**, and click **Remove**.
+device under **Bridge devices to link**, and click **Remove**.
 
 ### A print that finished while the Bridge was off is missing
 

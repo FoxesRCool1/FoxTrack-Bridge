@@ -10,6 +10,9 @@ import (
 	"strings"
 )
 
+// cgroupFile is where the process reads its own cgroup; a test points it elsewhere.
+var cgroupFile = "/proc/self/cgroup"
+
 const restartDropInName = "10-restart-always.conf"
 
 const restartDropInBody = `# Written by FoxTrack Bridge.
@@ -38,6 +41,13 @@ func EnsureRestartAlways() (string, error) {
 	unit := currentSystemdUnit()
 	if unit == "" {
 		return "", nil // not running as a systemd unit
+	}
+	// The system unit (foxtrack-bridge@.service) runs under system.slice and
+	// the user has no systemd bus there, so "systemctl --user" cannot see it.
+	// Its Restart= comes from the shipped unit file; nothing to repair, and
+	// nothing worth a log line.
+	if b, err := os.ReadFile(cgroupFile); err == nil && inSystemSlice(string(b)) {
+		return "", nil
 	}
 	if strings.EqualFold(systemctlShow(unit, "Restart"), "always") {
 		return "", nil // already correct
@@ -78,11 +88,25 @@ func currentSystemdUnit() string {
 	if strings.TrimSpace(os.Getenv("INVOCATION_ID")) == "" {
 		return ""
 	}
-	b, err := os.ReadFile("/proc/self/cgroup")
+	b, err := os.ReadFile(cgroupFile)
 	if err != nil {
 		return ""
 	}
 	return unitFromCgroup(string(b))
+}
+
+// inSystemSlice reports whether the cgroup paths put this process under the
+// system manager (a system unit) rather than a user manager (user.slice).
+func inSystemSlice(cgroup string) bool {
+	for _, line := range strings.Split(cgroup, "\n") {
+		if i := strings.Index(line, "::"); i >= 0 {
+			line = line[i+2:]
+		}
+		if strings.HasPrefix(strings.TrimSpace(line), "/system.slice/") {
+			return true
+		}
+	}
+	return false
 }
 
 func unitFromCgroup(cgroup string) string {

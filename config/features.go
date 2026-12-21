@@ -18,6 +18,17 @@ type Security struct {
 	// Shares are read-only printer pages (/share/{token}). Optional and
 	// additive. Only the SHA-256 of each link's token is stored.
 	Shares []ShareLink `json:"shares,omitempty"`
+	// Framing says which pages may put the dashboard in a frame. Absent (a
+	// config from before this field) keeps the old behaviour: no framing
+	// header without a password. A brand-new config gets an empty block, which
+	// sends frame-ancestors 'self'. Allow lists extra origins (a Home Assistant
+	// iframe panel).
+	Framing *Framing `json:"framing,omitempty"`
+}
+
+// Framing is the opt-in list of origins that may frame the dashboard.
+type Framing struct {
+	Allow []string `json:"allow,omitempty"`
 }
 
 // ShareLink lets anyone with the link see one printer's progress,
@@ -30,6 +41,9 @@ type ShareLink struct {
 	Hash      string `json:"hash"`
 	Hint      string `json:"hint,omitempty"` // last 4 characters, for the list
 	CreatedAt int64  `json:"created_at"`
+	// ExpiresAt is when the link stops working, Unix seconds. 0 (links made
+	// before this field) never expires.
+	ExpiresAt int64 `json:"expires_at,omitempty"`
 }
 
 // APIToken lets a script, Home Assistant or Prometheus call the API while a
@@ -40,7 +54,20 @@ type APIToken struct {
 	Hash      string `json:"hash"`
 	Hint      string `json:"hint,omitempty"` // last 4 characters, for the list
 	CreatedAt int64  `json:"created_at"`
+	// Scope is "read" (GET requests and /metrics only) or "full". Empty (a
+	// token made before scopes existed) means full.
+	Scope string `json:"scope,omitempty"`
 }
+
+// Token scopes.
+const (
+	ScopeRead = "read"
+	ScopeFull = "full"
+)
+
+// IsFull reports whether the token may do everything. A token with no scope is
+// an old one and stays full.
+func (t APIToken) IsFull() bool { return t.Scope == "" || t.Scope == ScopeFull }
 
 // Notifications sends print events to chat and push services.
 type Notifications struct {
@@ -75,7 +102,15 @@ type NotifyChannel struct {
 	Events   []string `json:"events,omitempty"`   // empty = the default set
 	Printers []string `json:"printers,omitempty"` // printer IDs, empty = all
 	Snapshot bool     `json:"snapshot,omitempty"` // attach a camera picture where the service allows it
+	// AllowPrivate says the URL may point at this network (private, loopback
+	// or link-local addresses). Absent (a channel from before this field) is
+	// allowed, so nothing that works stops; new channels are saved with false
+	// unless the user says the address is on their network.
+	AllowPrivate *bool `json:"allow_private,omitempty"`
 }
+
+// PrivateAllowed reports whether the channel may target a private address.
+func (c NotifyChannel) PrivateAllowed() bool { return c.AllowPrivate == nil || *c.AllowPrivate }
 
 // SMTP is an outgoing mail server.
 type SMTP struct {
@@ -135,7 +170,14 @@ type MQTTExport struct {
 	// BridgeID names this Bridge in Home Assistant. Generated on first use and
 	// kept, so the devices survive a new container or a new host name.
 	BridgeID string `json:"bridge_id,omitempty"`
+	// AllowCommands lets the broker send pause, resume, stop and light
+	// commands. Absent (a config from before this field) is on, as it always
+	// was; a block created now is saved with false.
+	AllowCommands *bool `json:"allow_commands,omitempty"`
 }
+
+// CommandsAllowed reports whether broker commands are accepted.
+func (m MQTTExport) CommandsAllowed() bool { return m.AllowCommands == nil || *m.AllowCommands }
 
 // Metrics serves Prometheus metrics at /metrics.
 type Metrics struct {

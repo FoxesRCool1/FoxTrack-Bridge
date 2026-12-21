@@ -14,6 +14,7 @@ services:
     # IP address, a .local/.lan/.ts.net name or this machine's name (a
     # reverse proxy domain, say), uncomment the lines you need:
     # environment:
+    #   TZ: "Europe/London"   # quiet hours and message times follow this zone (default: UTC)
     #   FOXTRACK_BRIDGE_PORT: "9000"
     #   FOXTRACK_BRIDGE_ALLOWED_HOSTS: "bridge.example.com"
     volumes:

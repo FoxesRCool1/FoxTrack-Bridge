@@ -88,14 +88,15 @@ func Discovery(c config.MQTTExport, p config.Printer, t *mqttpkg.TelemetryData) 
 	flag("problem", "Problem", "value_json.alarms > 0", "problem")
 
 	kind := p.Kind()
-	if kind != config.KindHomeAssistant && !p.IsCloud() {
+	// No control entities when commands are off: they would do nothing.
+	if c.CommandsAllowed() && kind != config.KindHomeAssistant && !p.IsCloud() {
 		for _, b := range []struct{ cmd, name, icon string }{
 			{"pause", "Pause", "mdi:pause"}, {"resume", "Resume", "mdi:play"}, {"stop", "Stop", "mdi:stop"},
 		} {
 			add("button", b.cmd, b.name, obj{"command_topic": commandTopic(c, p.ID), "payload_press": b.cmd, "icon": b.icon})
 		}
 	}
-	if kind == config.KindBambu || kind == config.KindKlipper {
+	if c.CommandsAllowed() && (kind == config.KindBambu || kind == config.KindKlipper) {
 		add("light", "light", "Light", obj{
 			"command_topic": commandTopic(c, p.ID), "payload_on": "light_on", "payload_off": "light_off",
 			"state_topic": st, "state_value_template": "{{ 'ON' if value_json.light else 'OFF' }}",

@@ -22,6 +22,7 @@ func Main(m *testing.M) {
 	for _, k := range []string{"XDG_CONFIG_HOME", "HOME", "APPDATA"} {
 		os.Setenv(k, dir)
 	}
+	os.Unsetenv("FOXTRACK_BRIDGE_DATA_DIR") // a developer's own override must not leak in
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

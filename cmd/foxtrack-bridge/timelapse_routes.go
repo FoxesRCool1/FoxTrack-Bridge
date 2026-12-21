@@ -44,7 +44,10 @@ func init() {
 	onStartup(startTimelapse)
 }
 
-func timelapseDir() string { return filepath.Join(config.ConfigDir(), "timelapse") }
+func timelapseDir() string { return filepath.Join(config.CacheDir(), "timelapse") }
+
+// legacyTimelapseDir is where earlier versions stored videos: beside the config.
+func legacyTimelapseDir() string { return filepath.Join(config.ConfigDir(), "timelapse") }
 
 // timelapseRecorder returns the recorder for the current config directory.
 func timelapseRecorder() *timelapse.Recorder {
@@ -52,6 +55,9 @@ func timelapseRecorder() *timelapse.Recorder {
 	defer tlMu.Unlock()
 	if dir := timelapseDir(); tlRec == nil || tlRec.Dir() != dir {
 		tlRec = timelapse.New(dir, ffmpegPath)
+		if old := legacyTimelapseDir(); old != dir {
+			tlRec.SetFallback(old)
+		}
 	}
 	return tlRec
 }

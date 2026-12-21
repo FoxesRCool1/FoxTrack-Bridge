@@ -3,7 +3,6 @@ name: Test
 on:
   push:
     branches:
-      - dev
       - main
   pull_request:
   workflow_call:
@@ -31,8 +30,47 @@ jobs:
       - name: Test
         run: go test -tags headless -race ./...
 
+      - name: Release notes extractor
+        run: scripts/test-changelog-notes.sh
+
       - name: Check dashboard scripts
         run: for f in web/features/*.js; do node --check "$f"; done
 
       - name: Dashboard tests
         run: node --test web/tests/*.test.mjs
+
+  vet-tray-windows:
+    name: Vet tray build (windows)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Vet
+        env:
+          GOOS: windows
+        run: go vet ./...
+
+  # Runs only in the public repo (FoxesRCool1/FoxTrack-Bridge), on pushes to main,
+  # on pull requests there and on release tags. macOS minutes are billed at 10x in the private
+  # repo, so the macOS vet job is limited to the public repo where they are free.
+  vet-tray-macos:
+    name: Vet tray build (darwin)
+    runs-on: macos-latest
+    if: github.repository == 'FoxesRCool1/FoxTrack-Bridge'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Vet
+        env:
+          GOOS: darwin
+        run: go vet ./...

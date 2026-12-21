@@ -1,7 +1,7 @@
 // Settings > Home Assistant: publish printer state to the user's own MQTT
 // broker, with Home Assistant discovery. Talks to /api/mqtt-export.
 registerSettingsTab({
-    id: 'homeassistant', label: 'MQTT (Home Assistant)', group: 'Connect', order: 10,
+    id: 'homeassistant', label: 'Home Assistant', group: 'Connect', order: 10,
     mount(sec) { haMount(sec); },
     onShow() { haRefreshStatus(); },
 });
@@ -21,10 +21,10 @@ function haMount(sec) {
 @media (max-width: 640px) { #settings-homeassistant .field, #settings-homeassistant .btn-lg { height: 2.75rem; } }
 </style>
 <div class="flex items-start justify-between gap-3">
-    <h2 class="font-heading text-xl font-medium leading-tight">MQTT (Home Assistant)</h2>
+    <h2 class="font-heading text-xl font-medium leading-tight">Home Assistant</h2>
     <button id="haEnabled" type="button" class="switch shrink-0 mt-1" role="switch" aria-checked="false" aria-label="Send printer state to an MQTT broker"><span class="switch-thumb"></span></button>
 </div>
-<p class="mt-1.5 text-sm text-text-2 flex items-center gap-1">Publishes printer status to an MQTT broker for Home Assistant, or lets you react to them from any MQTT client.
+<p class="mt-1.5 text-sm text-text-2 flex items-center gap-1">Sends your printers' status to Home Assistant through an MQTT broker. Other MQTT apps can use it too.
     ${tip('<span class="block">In Home Assistant, open Settings, then Devices and services, then MQTT. Each printer is a device there, with sensors, pause, resume and stop buttons, and a light.</span><span class="block mt-1.5">Home Assistant has to use the same broker. Automations can also listen on the printer\'s event topic for prints that start, finish or fail.</span><span class="block mt-1.5">Printer state goes to the broker you name here and nowhere else.</span>', 'How to find the printers in Home Assistant')}
 </p>
 <p id="haConn" class="mt-4 text-sm" role="status" aria-live="polite"></p>
@@ -64,6 +64,14 @@ function haMount(sec) {
     <input id="haDiscPrefix" type="text" class="field field-mono" autocomplete="off" spellcheck="false" placeholder="homeassistant">
 </div>
 
+<div class="mt-5 flex items-start justify-between gap-4">
+    <div class="min-w-0">
+        <p class="text-sm font-medium flex items-center gap-1">Let the broker pause, resume and stop prints ${tip('Adds the pause, resume, stop and light controls in Home Assistant. Anyone who can publish to the broker can then run them, so give the broker a username and password.', 'About commands from the broker')}</p>
+        <p id="haCmdWarn" class="hidden mt-1 text-xs text-warning"></p>
+    </div>
+    <button id="haCommands" type="button" class="switch shrink-0 mt-0.5" role="switch" aria-checked="false" aria-label="Let the broker send commands"><span class="switch-thumb"></span></button>
+</div>
+
 <p id="haError" class="hidden text-xs text-danger mt-4"></p>
 <button id="haRetry" type="button" class="btn-outline btn-lg mt-2 hidden">Try again</button>
 <div class="mt-6 flex flex-wrap items-center justify-end gap-3">
@@ -76,6 +84,8 @@ function haMount(sec) {
     toggle('haEnabled');
     toggle('haSkip');
     toggle('haDiscovery', haShowRows);
+    toggle('haCommands', haShowRows);
+    haEl('haUser').addEventListener('input', haShowRows);
     haEl('haBroker').addEventListener('input', haShowRows);
     haEl('haTest').addEventListener('click', haTest);
     haEl('haSave').addEventListener('click', haSave);
@@ -89,6 +99,10 @@ function haMount(sec) {
 function haShowRows() {
     haEl('haSkipRow').classList.toggle('hidden', !/^\s*(ssl|tls|mqtts):\/\//i.test(haEl('haBroker').value));
     haEl('haDiscRow').classList.toggle('hidden', !getSwitch('haDiscovery'));
+    const warn = haEl('haCmdWarn');
+    const noUser = !haEl('haUser').value.trim();
+    warn.textContent = 'No broker username is set: anyone who can reach the broker could stop your prints. Set a username and password on the broker and here.';
+    warn.classList.toggle('hidden', !(getSwitch('haCommands') && noUser));
 }
 
 function haFill(v) {
@@ -96,6 +110,7 @@ function haFill(v) {
     setSwitch('haEnabled', !!v.enabled);
     setSwitch('haSkip', !!v.skip_cert_check);
     setSwitch('haDiscovery', !!v.discovery);
+    setSwitch('haCommands', v.allow_commands !== false);
     haEl('haBroker').value = v.broker || '';
     haEl('haUser').value = v.username || '';
     haEl('haPass').value = '';
@@ -110,7 +125,7 @@ function haShowStatus(v) {
     let dot = '', text;
     if (!v.enabled) text = 'Off. Nothing is sent until you turn it on and save.';
     else if (v.connected) { dot = 'ok'; text = 'Connected to the broker.'; }
-    else if (v.error) { dot = 'bad'; text = 'Not connected. ' + v.error; }
+    else if (v.error) { dot = 'bad'; { const fe = friendlyError(v.error); text = fe !== v.error ? fe : 'Not connected. ' + v.error; } }
     else text = 'Connecting to the broker…';
     haEl('haConn').innerHTML = '<span class="ha-dot ' + dot + '"></span>' + escHtml(text);
 }
@@ -157,6 +172,7 @@ function haBody() {
         discovery: getSwitch('haDiscovery'),
         discovery_prefix: haEl('haDiscPrefix').value.trim(),
         skip_cert_check: getSwitch('haSkip'),
+        allow_commands: getSwitch('haCommands'),
     };
     const pass = haEl('haPass').value;
     if (pass !== '') body.password = pass;
@@ -174,7 +190,7 @@ async function haSave() {
         toast(v.enabled ? 'Saved. Connecting to the broker.' : 'Saved.', 'success');
         if (v.enabled) haWatchConnect(0);
     } catch (e) {
-        haShowError(e.message);
+        haShowError(friendlyError(e.message));
     } finally {
         btn.disabled = false;
     }
@@ -202,7 +218,7 @@ async function haTest() {
         out.textContent = r.message;
         out.className = 'text-xs mr-auto min-w-0 ' + (r.ok ? 'text-text' : 'text-danger');
     } catch (e) {
-        out.textContent = e.message;
+        out.textContent = friendlyError(e.message);
         out.className = 'text-xs mr-auto min-w-0 text-danger';
     } finally {
         btn.disabled = false;

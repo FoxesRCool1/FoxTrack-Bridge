@@ -1,8 +1,10 @@
 package mqtt
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -15,6 +17,7 @@ import (
 
 	"foxtrack-bridge/capture"
 	"foxtrack-bridge/history"
+	"foxtrack-bridge/internal/logging"
 	"foxtrack-bridge/pace"
 	"foxtrack-bridge/webhook"
 )
@@ -858,7 +861,9 @@ func ConnectPrinter(p Printer) {
 			}
 
 			if err != nil {
-				log.Printf("[%s] disconnected: %v; retrying in 5s", p.Name, err)
+				// A printer that stays off retries every 5s; say so three times
+				// a minute at most, then how many lines were held back.
+				logLimited("[%s] disconnected: %v; retrying in 5s", p.Name, err)
 			}
 
 			// Always update status to disconnected right away so the UI
@@ -867,12 +872,7 @@ func ConnectPrinter(p Printer) {
 			if lostAt.IsZero() || GetPrinterState(p.Name).Status != "disconnected" {
 				lostAt = time.Now() // a fresh outage, not another failed retry of one
 			}
-			UpdatePrinterState(p.Name, TelemetryData{
-				Status:    "disconnected",
-				PrinterID: p.Name,
-				Timestamp: time.Now().Unix(),
-				Error:     connectProblem(p.IP, err),
-			})
+			UpdatePrinterState(p.Name, disconnectedTelemetry(p.Name, connectProblem(p.IP, err)))
 			// The Bridge is up and this printer is not: tell FoxTrack once the
 			// outage is more than a blip.
 			if time.Since(lostAt) >= offlineGrace {
@@ -957,11 +957,7 @@ func connectAndListen(p Printer, stop <-chan struct{}) error {
 	subscribedAt := time.Now()
 	clearControlBlocked(p.Name) // a new session: the printer may have been set up since
 
-	UpdatePrinterState(p.Name, TelemetryData{
-		Status:    "connected",
-		PrinterID: p.Name,
-		Timestamp: time.Now().Unix(),
-	})
+	UpdatePrinterState(p.Name, connectedTelemetry(p.Name))
 
 	requestTopic := fmt.Sprintf("device/%s/request", p.Serial)
 	sendPushall(client, p.Name, requestTopic)
@@ -1001,7 +997,9 @@ func connectAndListen(p Printer, stop <-chan struct{}) error {
 func sendPushall(client mqtt.Client, printerName, requestTopic string) {
 	payload := `{"pushing": {"sequence_id": "0", "command": "pushall"}}`
 	client.Publish(requestTopic, 0, false, payload)
-	log.Printf("[%s] sent pushall", printerName)
+	if logging.Debug() { // one per connect and per resync; chatty with many printers
+		log.Printf("[%s] sent pushall", printerName)
+	}
 }
 
 // ShouldSendWebhook reports whether curr differs from prev in any field the
@@ -1055,6 +1053,38 @@ func PlugState(name string) *webhook.RelayPlug { return plugState(name) }
 
 // PrintEnergy is the installed print energy lookup, for the lan package.
 func PrintEnergy(name string) *float64 { return printEnergy(name) }
+
+// ErrSnapshotNeedsFFmpeg is what a snapshot source returns when the printer's
+// camera is RTSP (X1, H2, P2S) and this computer has no ffmpeg. The loop
+// pauses that printer's snapshots without contacting it.
+var ErrSnapshotNeedsFFmpeg = errors.New("X1/H2/P2S snapshots need ffmpeg on this computer")
+
+// snapshotSource takes one camera picture for FoxTrack. The server installs
+// the real one at startup (it knows the RTSP camera and ffmpeg); the default
+// reads the port-6000 stream of the A1 and P1.
+var snapshotSource = defaultSnapshot
+
+// SetSnapshotSource installs the camera snapshot function used for FoxTrack
+// photos, the way SetPlugSource installs the plug lookups.
+func SetSnapshotSource(fn func(ctx context.Context, p Printer) ([]byte, error)) {
+	if fn == nil {
+		fn = defaultSnapshot
+	}
+	snapshotSource = fn
+}
+
+// Snapshot takes one camera picture with the installed source.
+func Snapshot(ctx context.Context, p Printer) ([]byte, error) { return snapshotSource(ctx, p) }
+
+func defaultSnapshot(ctx context.Context, p Printer) ([]byte, error) {
+	return capture.BambuFrame(p.IP, p.LANCode, p.Name)
+}
+
+// noFFmpegBackoff is how long a printer's snapshots pause when ffmpeg is
+// missing: no connection to the printer is made meanwhile.
+const noFFmpegBackoff = 10 * 60
+
+var noFFmpegLogged sync.Map // printer name -> true once the missing ffmpeg was logged
 
 func makeHandler(p Printer) mqtt.MessageHandler {
 	// handle takes one report. holdOver marks the bare FAILED a hold kept
@@ -1467,9 +1497,15 @@ func makeHandler(p Printer) mqtt.MessageHandler {
 
 		UpdatePrinterState(p.Name, t)
 
-		log.Printf("[%s] %s | %q | %d%% | nozzle:%.0f°C bed:%.0f°C",
-			p.Name, status, fileName, progress,
-			nozzleTemp, bedTemp)
+		// One line per report is about 1 a second per printer while printing.
+		// By default log only what changed: state, file, the alarm set, and the
+		// first report after a connect. FOXTRACK_BRIDGE_DEBUG=1 (or debug_log
+		// in config.json) brings back every report.
+		if reportLineWanted(prev.Status, status, prev.FileName, fileName, alarmsChanged(prev.Alarms, alarms), reconnected) {
+			log.Printf("[%s] %s | %q | %d%% | nozzle:%.0f°C bed:%.0f°C",
+				p.Name, status, fileName, progress,
+				nozzleTemp, bedTemp)
+		}
 
 		// Pace relay webhooks. Bambu pushes ~1 message/second while printing.
 		// Status, file, error and light changes (and print complete/failed) go
@@ -1547,7 +1583,8 @@ func makeHandler(p Printer) mqtt.MessageHandler {
 				snapInFlightMu.Unlock()
 
 				if !busy {
-					ip, lanCode, serial := p.IP, p.LANCode, p.Serial
+					serial := p.Serial
+					snapPrinter := p
 					name, apiKey := p.Name, p.FoxTrack2APIKey
 					go func() {
 						defer func() {
@@ -1555,10 +1592,21 @@ func makeHandler(p Printer) mqtt.MessageHandler {
 							delete(snapInFlight, name)
 							snapInFlightMu.Unlock()
 						}()
-						frame, err := capture.BambuFrame(ip, lanCode, name)
+						ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+						defer cancel()
+						frame, err := snapshotSource(ctx, snapPrinter)
+						if errors.Is(err, ErrSnapshotNeedsFFmpeg) {
+							snapLastTMu.Lock()
+							snapRetryAfter[name] = time.Now().Unix() + noFFmpegBackoff
+							snapLastTMu.Unlock()
+							if _, seen := noFFmpegLogged.LoadOrStore(name, true); !seen {
+								log.Printf("[%s] %v; next try in %d minutes", name, err, noFFmpegBackoff/60)
+							}
+							return
+						}
 						if err != nil {
 							if noteSnapshotFailure(name, time.Now().Unix()) {
-								log.Printf("[%s] snapshot capture: %v; no picture after %d tries, next try in %d minutes. The X1 and H2 series stream their camera over RTSP, which the Bridge cannot read yet", name, err, snapFailLimit, snapFailBackoff/60)
+								log.Printf("[%s] snapshot capture: %v; no picture after %d tries, next try in %d minutes", name, err, snapFailLimit, snapFailBackoff/60)
 							} else {
 								log.Printf("[%s] snapshot capture: %v", name, err)
 							}

@@ -22,8 +22,9 @@ mode" option for Bambu Lab printers.
   account and stores the LAN access code the cloud reports.
 - Config: `bambu_cloud` block and `connection` per printer, both additive.
   The token is redacted from every response and survives settings saves.
-- UI: Settings > Bambu Cloud, the "Bambu Lab (cloud)" printer type with a
-  device picker, and cloud cards that show only the light, camera and smart plug buttons.
+- UI: Settings > Advanced > Bambu Cloud, the "Bambu Lab, through Bambu Cloud
+  (experimental)" printer type with a device picker, and cloud cards that show
+  only the light, camera and smart plug buttons.
 
 The rest of this document is the research the implementation follows.
 
@@ -77,7 +78,7 @@ Payloads are the same as LAN mode. X1 sends full state; P1 and A1 send deltas,
 which the existing merge logic in `mqtt/mqtt.go` already handles. Send one
 `pushall` per printer when the subscription opens. Printers rate-limit `pushall`
 to about one per minute and drop extras. For silence recovery use
-`{"pushing":{"command":"start"}}` after 60 seconds, as ha-bambulab does.
+`{"pushing":{"command":"start"}}` after 2 minutes, as ha-bambulab does.
 
 Getting the uid: a JWT token (password login) carries `username` = `u_<uid>` in
 its payload. An opaque token (email-code login) needs
@@ -183,7 +184,7 @@ printers keep working with no migration.
 
 Config:
 
-- New top-level `cloud` block: `region` (`global` or `cn`), `email`,
+- New top-level `bambu_cloud` block: `region` (`global` or `cn`), `email`,
   `access_token`, `token_issued_at`, `token_expires_at`, `mqtt_username`.
 - On `Printer`: `connection` (`lan` when empty, or `cloud`). Keep `serial`.
   `lan_code` is auto-filled from `dev_access_code` and used only for the camera.

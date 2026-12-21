@@ -27,7 +27,7 @@ document.head.appendChild(spStyle);
 const spIsBambu = p => !(p.moonraker_url || p.prusalink_url || p.octoprint_url || p.home_assistant_url);
 const spKey = (printerId, slot) => printerId + '/' + slot;
 const spSpoolText = s => '#' + s.id + ' ' + [s.vendor, s.name].filter(Boolean).join(' ')
-    + (s.material ? ' · ' + s.material : '') + ' · ' + Math.round(s.remaining_g || 0) + ' g left';
+    + (s.material ? ' · ' + s.material : '') + ' · ' + fill('{0} g left', Math.round(s.remaining_g || 0));
 const spColor = hex => (/^[0-9a-fA-F]{6}$/.test(hex || '') ? '#' + hex : '');
 
 // friendlyError would call these "Can't reach the printer", but the address
@@ -95,7 +95,7 @@ function spRenderMapping() {
     const box = sp.root.querySelector('#spMapping');
     let note = '';
     const printers = (typeof configuredPrinters !== 'undefined' && configuredPrinters) || [];
-    if (printers.some(p => p.moonraker_url)) note = '<p class="sp-hint mt-3">Klipper printers: Moonraker’s own Spoolman support tracks per extrusion and is more exact. Use that if you have it.</p>';
+    if (printers.some(p => p.moonraker_url)) note = '<p class="sp-hint mt-3">Moonraker can update Spoolman itself, and it’s more accurate. If you set that up, leave this off for those printers.</p>';
     const err = sp.spoolsError ? '<p class="text-sm text-danger flex items-center gap-3 flex-wrap">' + escHtml(sp.spoolsError) + '<button type="button" class="btn-outline btn-xs" data-sp-act="reload">Try again</button></p>' : '';
     // Rebuilding the selects drops keyboard focus; put it back on the same slot.
     const focused = box.contains(document.activeElement) ? document.activeElement.dataset.spSlot : null;

@@ -114,7 +114,10 @@ func dispatchNotification(e events.Event) {
 	if n == nil || len(n.Channels) == 0 {
 		return
 	}
-	if !e.Kind.Urgent() && notify.Quiet(n, time.Now()) {
+	if !e.Rings() {
+		return // a common or info alarm never rings
+	}
+	if !e.Urgent() && notify.Quiet(n, time.Now()) {
 		return
 	}
 	var chans []config.NotifyChannel
@@ -188,7 +191,10 @@ type notifyChannelView struct {
 	Events   []string        `json:"events"` // what it sends now (the default set when none was chosen)
 	Printers []string        `json:"printers"`
 	Snapshot bool            `json:"snapshot"`
-	Last     *notifyResult   `json:"last,omitempty"`
+	// AllowPrivate: a webhook may target this network. True for a channel made
+	// before the setting existed.
+	AllowPrivate bool          `json:"allow_private"`
+	Last         *notifyResult `json:"last,omitempty"`
 }
 
 type notifyEventInfo struct {
@@ -202,6 +208,8 @@ type notifyView struct {
 	QuietStart        string              `json:"quiet_start"`
 	QuietEnd          string              `json:"quiet_end"`
 	AlmostDoneMinutes int                 `json:"almost_done_minutes"`
+	BridgeTime        string              `json:"bridge_time"` // "14:05" on the Bridge's clock, for the quiet-hours line
+	BridgeZone        string              `json:"bridge_zone"`
 	Services          []notify.Service    `json:"services"`
 	Events            []notifyEventInfo   `json:"events"`
 	FoxTrackAlerts    map[string][]string `json:"foxtrack_alerts"`
@@ -217,6 +225,8 @@ func redactNotifications(n *config.Notifications) notifyView {
 	for _, k := range events.All {
 		v.Events = append(v.Events, notifyEventInfo{string(k), notify.Labels[k], isDefault[k]})
 	}
+	now := time.Now()
+	v.BridgeTime, v.BridgeZone = now.Format("15:04"), now.Location().String()
 	if n == nil {
 		return v
 	}
@@ -228,6 +238,7 @@ func redactNotifications(n *config.Notifications) notifyView {
 		cv := notifyChannelView{
 			ID: ch.ID, Name: ch.Name, Kind: ch.Kind, Enabled: ch.Enabled, TokenSet: ch.Token != "",
 			Target: ch.Target, Events: []string{}, Printers: append([]string{}, ch.Printers...), Snapshot: ch.Snapshot,
+			AllowPrivate: ch.PrivateAllowed(),
 		}
 		if notify.HasSecretURL(ch.Kind) {
 			cv.URLSet = ch.URL != ""
@@ -323,6 +334,7 @@ func fillChannel(in notifyChannelReq, old *config.NotifyChannel) config.NotifyCh
 	default:
 		ch.Token = "" // this service has no token
 	}
+	ch.AllowPrivate = resolveAllowPrivate(ch, old)
 	if old == nil || old.Kind != ch.Kind {
 		return ch
 	}
@@ -339,6 +351,25 @@ func fillChannel(in notifyChannelReq, old *config.NotifyChannel) config.NotifyCh
 		ch.SMTP.Password = old.SMTP.Password
 	}
 	return ch
+}
+
+// resolveAllowPrivate decides a webhook channel's allow_private. An explicit
+// answer from the form stands. Without one, a channel already saved with the
+// same address keeps what it had (a channel from before the field stays
+// allowed); anything else is new and starts blocked. Other services have no
+// such setting.
+func resolveAllowPrivate(ch config.NotifyChannel, old *config.NotifyChannel) *bool {
+	if ch.Kind != "webhook" {
+		return nil
+	}
+	if ch.AllowPrivate != nil {
+		return ch.AllowPrivate
+	}
+	if old != nil && old.Kind == ch.Kind && old.URL == ch.URL {
+		return old.AllowPrivate
+	}
+	no := false
+	return &no
 }
 
 func findChannel(list []config.NotifyChannel, id string) *config.NotifyChannel {
@@ -434,7 +465,7 @@ func handleNotifications(w http.ResponseWriter, r *http.Request) {
 		}
 		var req notifyReq
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeErr(w, http.StatusBadRequest, "That is not valid JSON: "+err.Error())
+			writeErr(w, http.StatusBadRequest, "The settings couldn't be read. Reload the page and try again.")
 			return
 		}
 		err := mutateConfig(func(c *config.Config) error { return applyNotifications(c, req) })
@@ -492,7 +523,7 @@ func handleNotificationTest(w http.ResponseWriter, r *http.Request) {
 		Channel   *notifyChannelReq `json:"channel"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, "That is not valid JSON: "+err.Error())
+		writeErr(w, http.StatusBadRequest, "The settings couldn't be read. Reload the page and try again.")
 		return
 	}
 	reply := func(err error) {

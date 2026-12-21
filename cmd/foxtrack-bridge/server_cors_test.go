@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -99,21 +100,27 @@ func TestAllowWebOrigin_NoOriginHeaderIsNotCORS(t *testing.T) {
 	}
 }
 
-// The preflight must answer 200 with the headers and run no command.
-func TestHandleControl_PreflightSucceedsWithoutExecuting(t *testing.T) {
-	req := httptest.NewRequest("OPTIONS", "/api/control/X1C/stop", nil)
-	req.Header.Set("Origin", "https://foxtrack.studio")
-	rec := httptest.NewRecorder()
+// /api/control picks the printer by name, which two Bridges can share, so the
+// FoxTrack site may not call it from the browser: no CORS headers, and a
+// cross-origin request is refused (FoxTrack falls back to its command queue).
+func TestHandleControl_RefusesCrossOrigin(t *testing.T) {
+	for _, method := range []string{"OPTIONS", "POST"} {
+		for _, origin := range []string{"https://foxtrack.studio", "https://evil.example", "null"} {
+			req := httptest.NewRequest(method, "http://192.168.1.10:8080/api/control/X1C/stop", nil)
+			req.Header.Set("Origin", origin)
+			rec := httptest.NewRecorder()
 
-	handleControl(rec, req)
+			handleControl(rec, req)
 
-	if rec.Code != http.StatusOK {
-		t.Errorf("preflight status = %d, want 200", rec.Code)
-	}
-	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "https://foxtrack.studio" {
-		t.Errorf("preflight Allow-Origin = %q, want the origin echoed", got)
-	}
-	if got := rec.Header().Get("Access-Control-Allow-Methods"); got == "" {
-		t.Error("preflight must advertise the allowed methods")
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("%s from %s: status = %d, want 403", method, origin, rec.Code)
+			}
+			if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+				t.Errorf("%s from %s: Allow-Origin = %q, want none", method, origin, got)
+			}
+			if strings.Contains(rec.Body.String(), `"status":"ok"`) {
+				t.Errorf("%s from %s: the command ran: %s", method, origin, rec.Body)
+			}
+		}
 	}
 }

@@ -82,36 +82,3 @@ func TestSendRelay_NeverDeliversOlderAfterNewer(t *testing.T) {
 		t.Fatalf("newest payload (30) must be the last one delivered, got %d", last)
 	}
 }
-
-// History must keep retrying past the old 2s+8s+30s window.
-func TestSendHistory_RetriesPastOldLimit(t *testing.T) {
-	oldBase, oldMax := historyBackoffBase, historyBackoffMax
-	historyBackoffBase, historyBackoffMax = time.Millisecond, 4*time.Millisecond
-	defer func() { historyBackoffBase, historyBackoffMax = oldBase, oldMax }()
-
-	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if hits.Add(1) <= 8 { // old code gave up after 4 posts
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}
-	}))
-	defer srv.Close()
-
-	SendHistory("k", srv.URL, HistoryPayload{PrinterName: "p", Result: "finished"})
-	deadline := time.Now().Add(5 * time.Second)
-	for hits.Load() < 9 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if got := hits.Load(); got < 9 {
-		t.Fatalf("history retried only %d times, want it to keep going until FoxTrack answers", got)
-	}
-}
-
-func TestHistoryDelay_CappedAtMax(t *testing.T) {
-	if got := historyDelay(1); got != historyBackoffBase {
-		t.Errorf("first delay = %v, want %v", got, historyBackoffBase)
-	}
-	if got := historyDelay(50); got != historyBackoffMax {
-		t.Errorf("late delay = %v, want cap %v", got, historyBackoffMax)
-	}
-}

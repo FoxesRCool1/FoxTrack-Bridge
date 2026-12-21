@@ -58,7 +58,7 @@ func TestFoxTrackCheck(t *testing.T) {
 			t.Fatalf("HTTP %d: state %q, want %q", code, s, want)
 		}
 	}
-	if gotAuth != "Bearer ftb_test" || gotQuery != "" {
+	if gotAuth != "Bearer ftb_test" || gotQuery != "check=1" {
 		t.Fatalf("auth %q query %q", gotAuth, gotQuery)
 	}
 	fox.Close()

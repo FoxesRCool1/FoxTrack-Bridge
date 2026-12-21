@@ -53,7 +53,7 @@ The Bridge is a background service, not an app you open to check a print. MQTT c
 
 On Windows and macOS there is a system tray icon with "Open Dashboard" and an "Enable: Start at Login" option. Every Linux build is headless: there is no tray, so run it from a terminal or set up a systemd service.
 
-Setup order: run the Bridge, open the dashboard, optionally paste a FoxTrack API key in Settings, then add a printer under Printers with "Add Printer".`,
+Setup order: run the Bridge, open the dashboard, optionally paste a Bridge token in Settings, then add a printer under Printers with "Add Printer".`,
 	},
 	{
 		ID:       "add-bambu-lan",
@@ -63,12 +63,12 @@ Setup order: run the Bridge, open the dashboard, optionally paste a FoxTrack API
 
 On the printer's touchscreen:
 1. Turn on LAN Only Mode under Network settings.
-2. Turn on Developer Mode under About.
+2. Turn on Developer Mode (next to LAN Only Mode on 2025 firmware and later, under About on older firmware).
 3. Write down the IP address, the Serial Number, and the LAN Access Code. The access code is shown on the screen after LAN Only Mode is enabled.
 
 In the dashboard:
 4. Go to Printers and click "Add Printer".
-5. Choose the type Bambu Lab.
+5. Choose the type Bambu Lab, on your network (LAN).
 6. Enter the IP address, serial number and LAN access code, then click Connect.
 
 The Bridge reaches the printer over MQTT on TCP port 8883. If the printer is not on the same network segment as the Bridge, or a firewall blocks 8883, the connection fails.
@@ -79,13 +79,13 @@ The serial number and access code are case sensitive and must be typed exactly. 
 		ID:       "add-bambu-cloud",
 		Title:    "Adding a Bambu printer through Bambu Cloud (experimental)",
 		Keywords: []string{"cloud", "bambu account", "sign in", "login", "email", "code", "token", "not in lan mode", "experimental", "ban", "banned", "expired"},
-		Body: `Bambu Cloud is for printers that are not in LAN mode. It is experimental and it is labelled that way in the dashboard.
+		Body: `Bambu Cloud is for printers that are not in LAN mode. It is experimental and it is labeled that way in the dashboard.
 
-To link the account: open Settings > Bambu Cloud, sign in with the Bambu email and password, then enter the code Bambu emails back. Then add a printer with the type "Bambu Lab (cloud, experimental)" and pick it from the list.
+To link the account: open Settings > Advanced > Bambu Cloud, sign in with the Bambu email and password, then enter the code Bambu emails back. Then add a printer with the type "Bambu Lab, through Bambu Cloud (experimental)" and pick it from the list.
 
 What cloud printers can do: status, temperatures, progress, AMS and the light toggle work.
 
-What they cannot do: pause, stop, speed, fan and GCode do not work over the cloud. Bambu's 2025 and later firmware rejects every command except the light from third-party clients, so those buttons are hidden. LAN mode is the only way to get full control.
+What they cannot do: pause, stop, speed, fan and G-code do not work over the cloud. Bambu's 2025 and later firmware rejects every command except the light from third-party clients, so those buttons are hidden. LAN mode is the only way to get full control.
 
 The camera works when the printer is on the same network as the Bridge. The account hands back the printer's LAN access code and the printer reports its own LAN address, so nothing needs typing. The IP can also be entered when adding the printer.
 
@@ -93,7 +93,7 @@ Tokens last about 90 days and cannot be renewed. The dashboard warns a week befo
 
 Bambu bans accounts for 24 hours to 7 days when it sees connection churn, so the Bridge paces itself deliberately: one MQTT connection for the whole account however many cloud printers there are, reconnect backoff from 5 seconds to 5 minutes with jitter, a 30 minute pause after 10 failures or 3 refused connections in a row, sign-in limited to once a minute, a 5 minute pause after a Cloudflare block, a one minute device list cache, and a full state request to a printer at most once a minute. A rejected sign-in is final: the Bridge stops and asks for the account to be linked again rather than retrying on its own.
 
-If sign-in is blocked by Cloudflare, "Paste a token instead" accepts a token taken from a signed-in Bambu session in a browser.`,
+If sign-in is blocked by Cloudflare, "Use a token instead" accepts a token taken from a signed-in Bambu session in a browser.`,
 	},
 	{
 		ID:       "add-klipper",
@@ -106,7 +106,7 @@ If sign-in is blocked by Cloudflare, "Paste a token instead" accepts a token tak
 3. Enter the URL and click Connect.
 4. If Moonraker has authentication turned on, also enter the Moonraker API key.
 
-The URL must include the scheme (http:// or https://) and the port. The Bridge checks reachability by calling /printer/info on that URL, so a URL that works in a browser works here.
+The URL must include the port; http:// can be left out. The Bridge checks reachability by calling /printer/info on that URL, so a URL that works in a browser works here.
 
 A common clash: the Bridge listens on port 8080 by default, and 8080 is also the default webcam port for mjpg-streamer on Mainsail and Fluidd. Running both on the same machine collides unless one is moved. Change the Bridge with --port 9000 or the FOXTRACK_BRIDGE_PORT environment variable; if both are set, --port wins.`,
 	},
@@ -121,7 +121,7 @@ A common clash: the Bridge listens on port 8080 by default, and 8080 is also the
 3. Enter the URL (for example http://192.168.1.50) and the API key, then click Connect.
 4. PrusaLink has no camera stream. If there is a separate webcam, enter its URL.
 
-The Bridge reads status, progress, temperatures, file name and time left, and it records finished prints in the history. FoxTrack can pause, resume and stop a print. FoxTrack can also send a .gcode file: the Bridge puts it on the printer's USB drive and starts it. FoxTrack knows a PrusaLink printer by its name in the Bridge.
+The Bridge reads status, progress, temperatures, file name and time left, and it records finished prints in the history. FoxTrack can pause, resume and stop a print. FoxTrack can also send a .gcode file: the Bridge puts it on the printer's USB drive and starts it. FoxTrack follows a fixed ID the Bridge gives the printer, so renaming is safe.
 
 The Bridge checks reachability by calling /api/version on that URL.`,
 	},
@@ -138,7 +138,7 @@ The Bridge checks reachability by calling /api/version on that URL.`,
 
 The state entity can read idle, printing, paused, finished or error (running, standby, complete and failed work too). Unavailable or unknown shows the printer as offline. A time left entity can count seconds, minutes or hours (the Bridge reads its unit), or hold the time the print will finish.
 
-The Bridge checks reachability by calling /api/ on the Home Assistant URL. That call carries no token, so it shows that Home Assistant answers, not that the token is right. FoxTrack knows a Home Assistant printer by its name in the Bridge.`,
+The Bridge checks reachability by calling /api/ on the Home Assistant URL. That call carries no token, so it shows that Home Assistant answers, not that the token is right. FoxTrack follows a fixed ID the Bridge gives the printer, so renaming is safe.`,
 	},
 	{
 		ID:       "edit-printer",
@@ -154,7 +154,7 @@ Saving reconnects only that printer, and only if a connection detail changed. Ot
 
 A printer cannot be renamed during a print, because the running print is tracked under its name and its history record would be lost. The IP address can be changed during a print. Local print history from before a rename stays with the printer.
 
-In FoxTrack, a renamed printer keeps its link: a Bambu printer because FoxTrack follows the serial number, a Klipper, PrusaLink, OctoPrint or Home Assistant printer because FoxTrack follows a fixed ID the Bridge gives it. Changing a Bambu serial number makes FoxTrack see a new device. To move the link: in FoxTrack, click the printer, set its Bridge device section to Unlinked, then link the new device from "Detected on your network, not linked" in the Fleet view. The old device stays under "Detected on your network, not linked" and shows as offline. A FoxTrack owner or admin can clear it with its Remove button, which appears once the device is offline.`,
+In FoxTrack, a renamed printer keeps its link: a Bambu printer because FoxTrack follows the serial number, a Klipper, PrusaLink, OctoPrint or Home Assistant printer because FoxTrack follows a fixed ID the Bridge gives it. Changing a Bambu serial number makes FoxTrack see a new device. To move the link: in FoxTrack, click the printer, set its Bridge device section to Unlinked, then link the new device from "Bridge devices to link". The old device stays under "Bridge devices to link" and shows as offline. A FoxTrack owner or admin can clear it with its Remove button, which appears once the device is offline.`,
 	},
 	{
 		ID:       "connection-problems",
@@ -172,7 +172,7 @@ Then, by printer type:
 
 Bambu LAN mode: the Bridge connects over MQTT on TCP port 8883. Confirm LAN Only Mode and Developer Mode are both still on; a firmware update can turn Developer Mode off. Confirm nothing is blocking 8883 between the two machines.
 
-Bambu Cloud: check Settings > Bambu Cloud. A token lasts about 90 days and cannot be renewed, so an expired token means signing in again. If the Bridge says it has paused, it has hit its own rate limiting on purpose after repeated failures, and it will resume on its own; do not retry in a loop, because Bambu bans accounts for connection churn.
+Bambu Cloud: check Settings, Advanced, Bambu Cloud. A token lasts about 90 days and cannot be renewed, so an expired token means signing in again. If the Bridge says it has paused, it has hit its own rate limiting on purpose after repeated failures, and it will resume on its own; do not retry in a loop, because Bambu bans accounts for connection churn.
 
 Klipper: open the Moonraker URL in a browser on the same machine as the Bridge. If it does not answer there, the problem is Moonraker or the network, not the Bridge. If Moonraker has authentication on, the API key must be filled in.
 
@@ -188,7 +188,7 @@ The Bridge writes a line to its log for each connection attempt and failure, pre
 		Keywords: []string{"camera", "webcam", "video", "feed", "stream", "snapshot", "picture", "live view", "black", "blank", "hidden", "hide", "loading", "spinning", "unavailable", "rtsp"},
 		Body: `Each printer tile can show a live camera feed.
 
-Bambu LAN mode: the Bridge pulls frames from the printer directly using its IP and LAN access code, on TCP port 6000. Nothing needs configuring beyond what the printer already needed to connect. Only the A1, A1 mini, P1P and P1S serve that stream. Other models, such as the X1 and H2 series, send their camera as an RTSP stream on port 322, which the Bridge cannot read yet; their status and controls still work.
+Bambu LAN mode: the Bridge pulls frames from the printer directly using its IP and LAN access code, on TCP port 6000. Nothing needs configuring beyond what the printer already needed to connect. A1 and P1 cameras work as is. X1, H2 and P2S cameras need ffmpeg on the computer running Bridge, with Liveview on in the printer's settings.
 
 If a Bambu printer accepts the camera connection but sends no picture within 15 seconds, the dashboard shows "Camera unavailable" and the Bridge log has a line starting with [camera/ that says why. The usual causes are a model that does not serve the port 6000 stream, or a LAN access code that changed when LAN Only Mode was toggled. A new access code can be entered with the pencil icon on the printer's card.
 
@@ -213,7 +213,7 @@ In FoxTrack, the live picture only loads when the browser runs on the same compu
 - The current status, progress percentage, file name and estimated time remaining.
 - Nozzle and bed temperature against their targets. A nozzle far below target during a print points at a heater or thermistor fault; a nozzle at target with no extrusion points at a clog or a stripped filament path.
 - The printer's own error text, when it reports one. Bambu reports a print error code; that code is the printer's, not the Bridge's, and Bambu's documentation is the authority on what it means.
-- The AMS slots with colour, material and remaining percentage, for Bambu printers. An empty or near-empty active slot explains a pause.
+- The AMS slots with color, material and remaining percentage, for Bambu printers. An empty or near-empty active slot explains a pause.
 - The cooling fan percentage and the speed level.
 - Print history: every completed print with its result (finished, cancelled or error), duration, and temperature samples taken during the print.
 
@@ -221,17 +221,17 @@ What the Bridge cannot tell you: it does not see the print. Nothing in the telem
 
 A paused Bambu print is usually one of: filament runout, an AMS slot change, a user pause, or the printer detecting a problem itself. The status and error fields distinguish them.
 
-The Bridge never controls a print on its own. It can pause, stop, set speed and set fan for LAN-mode Bambu printers and Klipper printers, and pause, resume and stop for PrusaLink printers, only when a person presses the button. Home Assistant printers are read-only.`,
+The Bridge never controls a print on its own. It only acts when a person presses the button. Bambu in LAN mode: pause, stop, speed and fan. Klipper: pause, resume, stop and fan. OctoPrint and PrusaLink: pause, resume and stop. Home Assistant printers are read-only.`,
 	},
 	{
 		ID:       "controls",
 		Title:    "What the control buttons do, and which printers have them",
-		Keywords: []string{"pause", "stop", "resume", "cancel", "pause all", "all printers", "bulk", "light", "speed", "silent", "sport", "ludicrous", "fan", "gcode", "console", "command", "advanced", "temperature", "nozzle", "bed", "heat", "preheat", "home", "temps"},
-		Body: `Available controls depend on how the printer is connected.
+		Keywords: []string{"pause", "stop", "resume", "cancel", "pause all", "all printers", "bulk", "light", "speed", "silent", "sport", "ludicrous", "fan", "gcode", "g-code", "console", "command", "advanced", "temperature", "nozzle", "bed", "heat", "preheat", "home", "temps"},
+		Body: `Available controls depend on how the printer is connected. Temps, Fan, Speed and G-code appear after you turn on Advanced mode in Settings > General.
 
-Bambu Lab in LAN mode: pause, stop, light toggle, print speed (Silent, Standard, Sport, Ludicrous), fan speed, the Temps panel, and a GCode console for single commands. The GCode console only appears in Advanced mode.
+Bambu Lab in LAN mode: pause, stop, light toggle, print speed (Silent, Standard, Sport, Ludicrous), fan speed, the Temps panel, and a G-code console for single commands.
 
-Bambu Lab over the cloud: the light toggle only. Pause, stop, speed, fan, Temps and GCode are hidden because Bambu's 2025 and later firmware rejects them from third-party clients. LAN mode is the only way to get those back.
+Bambu Lab over the cloud: the light toggle only. Pause, stop, speed, fan, Temps and G-code are hidden because Bambu's 2025 and later firmware rejects them from third-party clients. LAN mode is the only way to get those back.
 
 Klipper / Moonraker: pause, stop, fan speed and the Temps panel.
 
@@ -245,7 +245,7 @@ Home Assistant (read-only): no controls. The Bridge only reads the status.
 
 A printer with a smart plug set in the Bridge also has a "Plug on" / "Plug off" button. "Plug off" is disabled while the printer prints or is paused, and the Bridge refuses it while the nozzle is above 50 C.
 
-AMS slot display, the speed selector and the GCode console are Bambu-only. Fan control works on both Bambu and Klipper.
+AMS slot display, the speed selector and the G-code console are Bambu-only. Fan control works on both Bambu and Klipper.
 
 The command menu (Ctrl+K or Cmd+K) also has bulk actions, shown only when they apply: Pause all printing, Resume all paused, and Turn off idle plugs (printers that are not printing or paused and whose nozzle is below 50 C). Each one asks first and lists the printers it will act on.`,
 	},
@@ -272,10 +272,10 @@ This section is in FoxTrack, not in the Bridge dashboard. It needs FoxTrack Brid
 
 1. In OctoPrint, make an API key: Settings > Application Keys (make one for the Bridge), or copy the global key under Settings > API.
 2. In the dashboard go to Printers, click "Add Printer" and choose OctoPrint.
-3. Enter the OctoPrint address (for example http://octopi.local, or http://192.168.1.60:5000 when OctoPrint is not behind a web server) and the API key, then click Connect.
+3. Enter the OctoPrint URL (for example http://octopi.local, or http://192.168.1.60:5000 when OctoPrint is not behind a web server) and the API key, then click Connect.
 4. The webcam is read from OctoPrint's own webcam settings. Enter a webcam URL only if the camera button does not work.
 
-The Bridge reads status, progress, temperatures, file name and time left, records finished prints in the history, and reports an OctoPrint printer error as an alarm. FoxTrack can pause, resume and stop a print, and can send a .gcode file: the Bridge uploads it to OctoPrint and starts it. FoxTrack knows an OctoPrint printer by its name in the Bridge.
+The Bridge reads status, progress, temperatures, file name and time left, records finished prints in the history, and reports an OctoPrint printer error as an alarm. FoxTrack can pause, resume and stop a print, and can send a .gcode file: the Bridge uploads it to OctoPrint and starts it. FoxTrack follows a fixed ID the Bridge gives the printer, so renaming is safe.
 
 "OctoPrint is running but is not connected to the printer" means OctoPrint itself answers but its serial connection to the printer is closed: press Connect in OctoPrint.
 
@@ -291,7 +291,7 @@ To set one: open the printer's pencil (edit) or add it, scroll to Smart plug, ch
 
 The printer card then shows "Plug on · 142 W" and a "Plug on" / "Plug off" button, also while the printer itself is switched off. "Plug off" is disabled while the printer prints or is paused, refused while the nozzle is above 50 C, and refused when the Bridge cannot tell whether the printer is idle, so a print is never cut.
 
-"Turn the plug off after a print": once a print ends (finished, stopped or failed), the Bridge waits the number of minutes you set (10 by default) with the printer idle and the nozzle under 50 C, then turns the plug off. A new print in that time cancels it. The log says "plug turned off after the print".
+"Turn off after a print": once a print ends (finished, stopped or failed), the Bridge waits the number of minutes you set (10 by default) with the printer idle and the nozzle under 50 C, then turns the plug off. A new print in that time cancels it. The log says "plug turned off after the print".
 
 Energy per print: the Bridge reads the plug's energy counter when a print starts and ends (Shelly, Tasmota, Kasa), or sums watts over time for a plug without a counter (Tapo, Tuya, Meross, ESPHome, myStrom, WiZ, Home Assistant), and sends the Wh to FoxTrack with the print history. FoxTrack shows it in Reports under Printer use as kWh and a cost. A plug without a meter (or a Sonoff in DIY mode) switches but reports no watts or energy.
 
@@ -367,21 +367,21 @@ In FoxTrack, a fatal or serious alarm rings the bell and sends the printer error
 
 To link: in FoxTrack, open Settings > Integrations > FoxTrack Bridge and create a Bridge token (it starts with ftb_ and is shown once). In the Bridge, open Settings, paste it into the Bridge token field, and click Save. The line under the field then says Connected to FoxTrack, or what to fix. The Bridge integration needs the FoxTrack Pro or Farm plan, and creating a token needs the owner or admin role.
 
-Once linked, the Bridge relays telemetry, print history and camera snapshots to FoxTrack so printers can be monitored remotely. Each printer then appears on the FoxTrack Printers page: in the Live view, and in the Fleet view under "Detected on your network, not linked". Pick a FoxTrack printer in its "Link to printer" menu to link them.
+Once linked, the Bridge relays telemetry, print history and camera snapshots to FoxTrack so printers can be monitored remotely. Each printer then appears on the FoxTrack Printers page: in the Live view, and under "Bridge devices to link". Pick a FoxTrack printer in its "Link to printer…" menu to link them.
 
-Printers that already exist in FoxTrack should be linked, not deleted. Deleting a printer in FoxTrack also deletes its maintenance schedules, maintenance log and installed hardware. FoxTrack recognizes a Bambu printer by its serial number and a Klipper, PrusaLink or Home Assistant printer by its name in the Bridge, so the names do not have to match.
+Printers that already exist in FoxTrack should be linked, not deleted. Deleting a printer in FoxTrack also deletes its maintenance schedules, maintenance log and installed hardware. FoxTrack recognizes a Bambu printer by its serial number and every other printer by a fixed ID the Bridge gives it, so the names do not have to match.
 
-If the relay stops working the dashboard reports the problem rather than retrying silently. The three causes that never fix themselves on a retry are: the key was revoked, the key was mistyped, or the FoxTrack workspace is on a plan that no longer covers the Bridge. All three need action in FoxTrack, not in the Bridge.
+If the relay stops working the dashboard reports the problem rather than retrying silently. The three causes that never fix themselves on a retry are: the Bridge token was revoked, it was mistyped, or the FoxTrack workspace is on a plan that no longer covers the Bridge. All three need action in FoxTrack, not in the Bridge.
 
-A fourth warning is about a printer limit. A FoxTrack plan limits how many Bridge printers a workspace can have (5 on Pro, unlimited on Farm). Old devices left behind by a rename still count. To make room: in FoxTrack, open Printers, find the old offline device under "Detected on your network, not linked", and click Remove.
+A fourth warning is about a printer limit. A FoxTrack plan limits how many Bridge printers a workspace can have (5 on Pro, unlimited on Farm). Old devices left behind by a rename still count. To make room: in FoxTrack, open Printers, find the old offline device under "Bridge devices to link", and click Remove.
 
 Pause, resume, stop and light commands sent from FoxTrack reach the Bridge within a few seconds (up to 30 seconds right after the page is opened), and FoxTrack shows the result. Home Assistant printers are read-only, so FoxTrack cannot send them commands. A command the Bridge does not pick up within 2 minutes expires, so it never fires late.`,
 	},
 	{
 		ID:       "config-files",
 		Title:    "Where settings and history are stored",
-		Keywords: []string{"config", "config.json", "history.json", "queue.json", "file", "location", "folder", "directory", "backup", "backups", "corrupt", "lost", "missing", "printers gone", "port"},
-		Body: `The Bridge stores config.json, history.json and queue.json (the print queue) in the standard per-user configuration directory:
+		Keywords: []string{"config", "config.json", "history.json", "history.jsonl", "data-dir", "queue.json", "file", "location", "folder", "directory", "backup", "backups", "corrupt", "lost", "missing", "printers gone", "port"},
+		Body: `The Bridge stores config.json, history.jsonl (print history) and queue.json (the print queue) in the standard per-user configuration directory, or in the folder given with --data-dir or FOXTRACK_BRIDGE_DATA_DIR:
 
 - Linux: ~/.config/FoxTrack-Bridge/ (or $XDG_CONFIG_HOME/FoxTrack-Bridge if set)
 - macOS: ~/Library/Application Support/FoxTrack-Bridge/
@@ -389,13 +389,15 @@ Pause, resume, stop and light commands sent from FoxTrack reach the Bridge withi
 
 If config.json is not found there, the older location (the executable's directory, then config/config.json) is read automatically and migrated on the next save. This fallback is config-only. history.json has no equivalent, so history written by a very old install at the legacy location does not appear after upgrading.
 
-A backups folder next to them holds a daily copy of config.json and history.json (config-YYYY-MM-DD.json, history-YYYY-MM-DD.json); the last 7 of each are kept. Settings > General > Back up and restore can restore from one of them.
+history.json is the history file older Bridges wrote. It is kept unchanged as an archive an older version can still read; prints it gains (for example after going back a version) are added to history.jsonl on the next start. Prints beyond the newest 5000 move to history-archive-<year>.jsonl. A print that could not be saved waits in pending-history.json and is retried.
 
-If one of these files fails to load, for example because it is corrupted, the Bridge renames the broken file next to itself as <name>.corrupt-<timestamp> (config.json.corrupt-<timestamp>, for example) and starts fresh. It never deletes or overwrites the original, so a broken file can always be recovered by hand.
+A backups folder next to them holds a daily copy of config.json and the history (config-YYYY-MM-DD.json, history-YYYY-MM-DD.jsonl); the last 7 of each are kept. Settings > General > Backups lists them with a Restore button.
+
+If config.json is damaged, the Bridge keeps it as config.json.corrupt-<timestamp>, restores the newest backup that has printers, and shows a banner saying so. History > Recover old history adds prints back from history.json.corrupt-* files that older versions set aside. The Bridge never deletes these files.
 
 config.json is written with file mode 0600 because it holds printer access codes and API keys.
 
-The listen port is 8080 by default. Change it with --port or FOXTRACK_BRIDGE_PORT; --port wins if both are set.`,
+The listen port is 8080 by default. Change it with --port or FOXTRACK_BRIDGE_PORT; --port wins if both are set. If the port is taken, the Bridge stops and says so.`,
 	},
 	{
 		ID:       "updates",
@@ -415,13 +417,13 @@ On Linux the Bridge repairs its own systemd unit on startup, so the unit file do
 		ID:       "history-and-notifications",
 		Title:    "Print history, notes and notifications",
 		Keywords: []string{"history", "past prints", "record", "log", "note", "notes", "add a note", "note on a print", "comment", "csv", "export", "notification", "notify", "push", "alert", "finished", "browser", "discord", "telegram", "ntfy", "almost done", "minutes left", "quiet hours"},
-		Body: `Print history is stored locally in history.json and shown in the History view. Each record holds the printer name, file name, start and end time, duration, result (finished, cancelled or error), filament and energy when known, and temperature samples taken during the print.
+		Body: `Print history is stored locally in history.jsonl and shown in the History view. Each record holds the printer name, file name, start and end time, duration, result (finished, cancelled or error), filament and energy when known, and temperature samples taken during the print.
 
 Each print can carry a note: click the pencil on its row in History, type, and click Save (an empty note removes it). Export CSV includes the notes.
 
 History is only recorded while the Bridge is running. A print that finishes while the Bridge is stopped leaves no record.
 
-Notification channels are set up in Settings > Notifications: Discord, Slack, Telegram, ntfy, Pushover, Gotify, email or a webhook. Each channel picks its printers and events (print started, almost done, paused, resumed, finished, failed, cancelled, failure spotted by the camera watch, printer alarm, offline, back online, maintenance due) and can attach a camera picture. During quiet hours only failures and errors are sent.
+Notification channels are set up in Settings > Notifications: Discord, Slack, Telegram, ntfy, Pushover, Gotify, email or a webhook. Each channel picks its printers and events (print started, almost done, paused, resumed, finished, failed, canceled, failure spotted by the camera watch, printer alarm, offline, back online, maintenance due) and can attach a camera picture. During quiet hours only failures and errors are sent.
 
 "Almost done" is off until it is ticked on a channel. It is sent once per print when the time left drops to the minutes set under Almost-done alert (10 by default), and only once the print is past halfway.
 
@@ -431,7 +433,7 @@ The dashboard can also raise browser notifications when prints finish, fail or p
 		ID:       "assistant",
 		Title:    "About this assistant and its AI settings",
 		Keywords: []string{"assistant", "ai", "chat", "model", "provider", "openai", "gemini", "anthropic", "local", "ollama", "llama", "api key", "privacy", "cost"},
-		Body: `This assistant runs against an AI provider that you configure and pay for. The Bridge ships with no provider and no key: until one is set in Settings > Assistant, the assistant is off.
+		Body: `This assistant runs against an AI provider that you configure and pay for. The Bridge ships with no provider and no key: until one is set in Settings > Advanced > Assistant, the assistant is off.
 
 Supported providers are anything that speaks the OpenAI chat-completions API: OpenAI, Google Gemini and Anthropic through their OpenAI-compatible endpoints, any custom endpoint, or a local model server on your own machine such as Ollama, llama.cpp or LM Studio.
 
@@ -441,9 +443,9 @@ The camera tool is off by default. When it is switched on, the assistant can fet
 
 The assistant can only read. It cannot add, change or delete a printer, cannot start, pause or stop a print, and cannot change any setting. It can only tell you what to press.
 
-Unless a dashboard password is set in Settings > Security, anyone who can reach the dashboard on your network can use the assistant and spend credit on the configured key.
+Unless a dashboard password is set in Settings > Security and sharing, anyone who can reach the dashboard on your network can use the assistant and spend credit on the configured key.
 
-Watch prints for failures (Settings > Assistant, needs camera access) has the assistant look at each printing printer's camera every few minutes (5 by default, 2 to 60), starting 5 minutes into a print. After two checks in a row that look like a failed print, the channels that have "Failure spotted by camera watch" ticked get one notification for that print. It never pauses or stops a print. Each check sends a picture to the provider, which can cost money with a paid provider.`,
+Watch prints for failures (Settings > Advanced > Assistant, needs camera access) has the assistant look at each printing printer's camera every few minutes (5 by default, 2 to 60), starting 5 minutes into a print. After two checks in a row that look like a failed print, the channels that have "Failure spotted by camera watch" ticked get one notification for that print. It never pauses or stops a print. Each check sends a picture to the provider, which can cost money with a paid provider.`,
 	},
 	{
 		ID:       "print-queue",
@@ -461,7 +463,7 @@ The queue is saved in queue.json next to config.json and survives a restart. Rem
 		ID:       "share-links",
 		Title:    "Share links: a read-only view of one printer",
 		Keywords: []string{"share", "link", "share link", "watch", "family", "friend", "read-only", "public", "view only", "revoke"},
-		Body: `A share link lets someone watch one printer without access to anything else. Make one in Settings > Security > Share links: pick the printer, give it a name, and tick Show the camera if the page may show a camera picture (it refreshes every 10 seconds).
+		Body: `A share link lets someone watch one printer without access to anything else. Make one in Settings > Security and sharing > Share links: pick the printer, give it a name, and tick Show the camera if the page may show a camera picture (it refreshes every 10 seconds).
 
 The page shows the printer's status, file, progress, time left and temperatures. It has no controls, shows no other printer, and never shows addresses, access codes or file lists. It works without the dashboard password, for anyone who can reach the Bridge's address, so it is meant for people on your network (or who can reach it some other way you set up).
 
@@ -471,11 +473,11 @@ The link is shown once, when it is made: copy it then. Only a hash of it is stor
 		ID:       "backup-restore",
 		Title:    "Back up, restore and move the Bridge to another machine",
 		Keywords: []string{"backup", "back up", "restore", "export", "import", "move", "migrate", "new computer", "transfer", "copy settings", "reinstall"},
-		Body: `Settings > General > Back up and restore downloads the printers and settings as one file (foxtrack-bridge-backup-<date>.json), and Restore from file loads one back. The file holds the printers' access codes and API keys, so keep it private.
+		Body: `Settings > General > Back up and restore downloads the printers and settings as one file (foxtrack-bridge-backup-<date>.json), and Restore from file loads one back. The file leaves out every password, access code, key and token, so you enter them again on a new computer.
 
 The dashboard password, API tokens, share links, the linked Bambu account and the assistant's API key are not in the file. A restore never changes the first four, and keeps the assistant's key unless the backup uses a different AI provider. Before a restore the current settings are saved next to config.json as config.json.before-import-<date>, so a restore can be undone by hand.
 
-Restore also accepts a plain config.json, such as one of the daily copies in the backups folder next to config.json. A file with no printers is refused unless you confirm that every saved printer should be removed.
+Restore also accepts a plain config.json, such as one of the daily config-YYYY-MM-DD.json copies in the backups folder. A file with no printers is refused unless you confirm that every saved printer should be removed.
 
 To move to another machine: download a backup on the old one, install the Bridge on the new one, and restore the file there.`,
 	},
