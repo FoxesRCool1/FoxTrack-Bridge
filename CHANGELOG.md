@@ -24,7 +24,7 @@ section is empty and renames it to the new version.
 - Made maintenance tasks undoable.
 - Sent camera pictures from X1, H2 and P2S printers, which need ffmpeg (the Docker image has it).
 - Sent fewer alarm notifications: minor alarms stay on the dashboard, and serious ones wait 90 seconds.
-- Turned "Start at Login" on for new installs.
+- Turned "Start at Login" on for new installs on Windows and macOS.
 
 **Fixes**
 
@@ -38,7 +38,7 @@ section is empty and renames it to the new version.
 - Updated the FoxTrack docs to say "Bridge devices" where you link a Bridge.
 - Fixed dashboard layout and keyboard faults: History fits a phone and shows one wide card per printer with its notes edited on a full row, Add printer is wider with focus kept inside it, Escape closes the log and assistant panels, Advanced mode is remembered, and a dead share link shows the "no longer works" page.
 - Added an "All printers" menu and a Commands button, named the printer in the Stop and Remove confirmations, and made small text, status colours and touch targets easier to read and hit.
-- Wrote the log to a file, with an "Open log folder" button in Settings.
+- Wrote the log to a file, with an "Open log folder" button in Settings on Windows and macOS.
 - Stopped one printer from filling the log with every report.
 - Kept print history across restarts, and listed config backups in Settings.
 - Made timelapse files private to the Bridge user.
