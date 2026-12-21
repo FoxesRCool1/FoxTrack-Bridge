@@ -14,7 +14,7 @@ import (
 // can never connect: the edit is refused instead.
 func TestApplyPrinterEdit_BambuSerialChangeNeedsAccessCode(t *testing.T) {
 	old := editFixture()
-	_, _, err := applyPrinterEdit(old, "a", printerEdit{Serial: strp("01P00C580809999"), LANCode: strp("")}, notBusy)
+	_, _, err := applyPrinterEdit(old, "a", printerEdit{Serial: strp("01P00TEST0000E5"), LANCode: strp("")}, notBusy)
 	if !errors.Is(err, errInvalidPrinterEdit) {
 		t.Fatalf("err = %v, want errInvalidPrinterEdit", err)
 	}
@@ -22,11 +22,11 @@ func TestApplyPrinterEdit_BambuSerialChangeNeedsAccessCode(t *testing.T) {
 		t.Fatalf("message = %q, want %q", err.Error(), want)
 	}
 	// Typing the code again, or leaving the serial alone, is fine.
-	got, _, err := applyPrinterEdit(old, "a", printerEdit{Serial: strp("01P00C580809999"), LANCode: strp("newcode1")}, notBusy)
+	got, _, err := applyPrinterEdit(old, "a", printerEdit{Serial: strp("01P00TEST0000E5"), LANCode: strp("newcode1")}, notBusy)
 	if err != nil || got.Printers[0].LANCode != "newcode1" {
 		t.Fatalf("new serial with a code: err = %v", err)
 	}
-	if _, _, err := applyPrinterEdit(old, "a", printerEdit{Serial: strp("01p00c580801716")}, notBusy); err != nil {
+	if _, _, err := applyPrinterEdit(old, "a", printerEdit{Serial: strp("01p00test0000a1")}, notBusy); err != nil {
 		t.Fatalf("same serial in another case: err = %v, want nil", err)
 	}
 }

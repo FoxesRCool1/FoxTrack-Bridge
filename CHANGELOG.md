@@ -42,6 +42,7 @@ section is empty and renames it to the new version.
 - Stopped one printer from filling the log with every report.
 - Kept print history across restarts, and listed config backups in Settings.
 - Made timelapse files private to the Bridge user.
+- Changed GET /api/history without parameters to return the newest 100 records, newest first.
 
 ## v2.6.6 - 2026-11-24
 

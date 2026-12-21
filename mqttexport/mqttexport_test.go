@@ -30,7 +30,7 @@ func cfg() config.MQTTExport {
 	return c
 }
 
-var bambu = config.Printer{ID: "p1", Name: "Monsieur", Serial: "01P00C580801716", IP: "192.168.1.5", LANCode: "x"}
+var bambu = config.Printer{ID: "p1", Name: "Test Printer A", Serial: "01P00TEST0000A1", IP: "192.0.2.5", LANCode: "x"}
 
 func str(s string) *string { return &s }
 
@@ -186,7 +186,7 @@ func run(s *syncer, now time.Time, ps []config.Printer, st map[string]*mqttpkg.T
 }
 
 func states(progress int) map[string]*mqttpkg.TelemetryData {
-	return map[string]*mqttpkg.TelemetryData{"Monsieur": {Status: "printing", Progress: progress, PrinterModel: "P1S"}}
+	return map[string]*mqttpkg.TelemetryData{"Test Printer A": {Status: "printing", Progress: progress, PrinterModel: "P1S"}}
 }
 
 func TestSyncDiffing(t *testing.T) {
@@ -249,7 +249,7 @@ func TestSyncLearnsFromTheBroker(t *testing.T) {
 	ps := []config.Printer{bambu}
 	// What an earlier run left retained: this printer's configs (identical),
 	// and one for a printer that has since been deleted.
-	for k, v := range Discovery(c, bambu, states(0)["Monsieur"]) {
+	for k, v := range Discovery(c, bambu, states(0)["Test Printer A"]) {
 		s.known[k] = v
 	}
 	for k, v := range bridgeDiscovery(c, "2.6.0") {
@@ -310,7 +310,7 @@ func TestSyncSkipsUnsafePrinterIDs(t *testing.T) {
 }
 
 func TestEventJSON(t *testing.T) {
-	e := events.Event{Kind: events.PrintFinished, Time: time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC), PrinterID: "p1", Printer: "Monsieur", File: "a.3mf", Progress: 100,
+	e := events.Event{Kind: events.PrintFinished, Time: time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC), PrinterID: "p1", Printer: "Test Printer A", File: "a.3mf", Progress: 100,
 		Record: &history.Record{Duration: 3600}}
 	var got map[string]any
 	if err := json.Unmarshal(EventJSON(e), &got); err != nil {

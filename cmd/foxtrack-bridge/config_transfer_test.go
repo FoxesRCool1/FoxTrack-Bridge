@@ -189,7 +189,7 @@ func transferConfig() *config.Config {
 func secretConfig() *config.Config {
 	cfg := transferConfig()
 	cfg.APIKey, cfg.FoxTrack2APIKey = "SECRET-legacy-key", "SECRET-ft2-key"
-	cfg.Printers[0].ID, cfg.Printers[1].ID = "id-monsieur", "id-sherlock"
+	cfg.Printers[0].ID, cfg.Printers[1].ID = "id-test-printer-a", "id-test-printer-b"
 	cfg.Printers[0].LANCode = "SECRET-lan-1"
 	cfg.Printers[1].LANCode = "SECRET-lan-2"
 	cfg.Printers = append(cfg.Printers,
@@ -220,13 +220,13 @@ func TestExportableConfig_HoldsNoSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, leaked := range []string{"SECRET", "sk-secret", "cloud-token", "81f1aafd", "f849c383", "ft-key"} {
+	for _, leaked := range []string{"SECRET", "sk-secret", "cloud-token", "12345678", "23456789", "ft-key"} {
 		if strings.Contains(string(data), leaked) {
 			t.Errorf("export holds %q: %s", leaked, data)
 		}
 	}
 	// What is not secret stays, so a restore brings the printers back.
-	if out.Printers[0].Name != "Monsieur" || out.Printers[0].Serial != "01P00C580801716" || out.Printers[2].Plug.DeviceID != "dev1" ||
+	if out.Printers[0].Name != "Test Printer A" || out.Printers[0].Serial != "01P00TEST0000A1" || out.Printers[2].Plug.DeviceID != "dev1" ||
 		out.Notifications.Channels[0].Target != "123" || out.MQTTExport.Broker != "tcp://broker:1883" {
 		t.Fatalf("export lost settings that are not secret: %s", data)
 	}
@@ -286,7 +286,7 @@ func TestResolveConfigImport_KeepsAccountSecretsAndRefusesClear(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Printers) != 2 || got.Printers[1].LANCode != "f849c383" {
+	if len(got.Printers) != 2 || got.Printers[1].LANCode != "23456789" {
 		t.Fatalf("printers = %+v", got.Printers)
 	}
 	if got.Security != old.Security || got.BambuCloud != old.BambuCloud {
@@ -409,7 +409,7 @@ func TestConfigExportImportHandlers(t *testing.T) {
 		t.Fatalf("Content-Disposition = %q", cd)
 	}
 	body := rec.Body.String()
-	for _, leaked := range []string{"cloud-token", "sk-secret", `"security"`, "ft-key", "81f1aafd", "f849c383"} {
+	for _, leaked := range []string{"cloud-token", "sk-secret", `"security"`, "ft-key", "12345678", "23456789"} {
 		if strings.Contains(body, leaked) {
 			t.Fatalf("export leaked %q", leaked)
 		}

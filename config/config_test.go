@@ -38,8 +38,8 @@ func TestLoadConfig_BackfillsMissingIDs(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	writeLegacyConfig(t, dir, []map[string]string{
-		{"name": "Monsieur"},
-		{"name": "Sherlock"},
+		{"name": "Test Printer A"},
+		{"name": "Test Printer B"},
 	})
 
 	cfg, err := LoadConfig()
@@ -70,7 +70,7 @@ func TestLoadConfig_PreservesExistingIDs(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	writeLegacyConfig(t, dir, []map[string]string{
-		{"name": "Monsieur", "id": "already-here"},
+		{"name": "Test Printer A", "id": "already-here"},
 	})
 
 	cfg, err := LoadConfig()
@@ -86,7 +86,7 @@ func TestLoadConfig_PreviousNamesRoundTripsEmpty(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	writeLegacyConfig(t, dir, []map[string]string{
-		{"name": "Monsieur"},
+		{"name": "Test Printer A"},
 	})
 
 	cfg, err := LoadConfig()
@@ -121,7 +121,7 @@ func TestLoadConfig_BackfillSaveFailureIsLogged(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	writeLegacyConfig(t, dir, []map[string]string{
-		{"name": "Monsieur"},
+		{"name": "Test Printer A"},
 	})
 
 	fbDir := filepath.Join(dir, "FoxTrack-Bridge")

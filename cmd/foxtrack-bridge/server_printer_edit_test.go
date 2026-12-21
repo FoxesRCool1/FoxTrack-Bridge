@@ -29,8 +29,8 @@ func strp(s string) *string { return &s }
 
 func editFixture() *config.Config {
 	return &config.Config{Printers: []config.Printer{
-		{ID: "a", Name: "Monsieur", IP: "192.168.87.22", Serial: "01P00C580801716", LANCode: "81f1aafd"},
-		{ID: "b", Name: "Sherlock", IP: "192.168.87.24", Serial: "01P00C580800360", LANCode: "f849c383"},
+		{ID: "a", Name: "Test Printer A", IP: "192.0.2.22", Serial: "01P00TEST0000A1", LANCode: "12345678"},
+		{ID: "b", Name: "Test Printer B", IP: "192.0.2.24", Serial: "01P00TEST0000B2", LANCode: "23456789"},
 		{ID: "c", Name: "Cloudy", IP: "10.0.0.5", Serial: "S1", LANCode: "cloudcode", Connection: "cloud"},
 		{ID: "k", Name: "Voron", MoonrakerURL: "http://10.0.0.7:7125", APIKey: "mkey", WebcamURL: "http://10.0.0.7/cam"},
 	}}
@@ -50,17 +50,17 @@ func TestApplyPrinterEdit_ChangesBambuIPAndKeepsSecret(t *testing.T) {
 	if got.Printers[0].IP != "192.168.1.50" {
 		t.Fatalf("IP = %q, want 192.168.1.50", got.Printers[0].IP)
 	}
-	if got.Printers[0].LANCode != "81f1aafd" {
-		t.Fatalf("LANCode = %q, want 81f1aafd", got.Printers[0].LANCode)
+	if got.Printers[0].LANCode != "12345678" {
+		t.Fatalf("LANCode = %q, want 12345678", got.Printers[0].LANCode)
 	}
 	if got.Printers[0].ID != "a" {
 		t.Fatalf("ID = %q, want a", got.Printers[0].ID)
 	}
-	if got.Printers[0].Serial != "01P00C580801716" {
-		t.Fatalf("Serial = %q, want 01P00C580801716", got.Printers[0].Serial)
+	if got.Printers[0].Serial != "01P00TEST0000A1" {
+		t.Fatalf("Serial = %q, want 01P00TEST0000A1", got.Printers[0].Serial)
 	}
-	if old.Printers[0].IP != "192.168.87.22" {
-		t.Fatalf("old IP = %q, want 192.168.87.22 (old not mutated)", old.Printers[0].IP)
+	if old.Printers[0].IP != "192.0.2.22" {
+		t.Fatalf("old IP = %q, want 192.0.2.22 (old not mutated)", old.Printers[0].IP)
 	}
 	if len(got.Printers) != 4 {
 		t.Fatalf("len(printers) = %d, want 4", len(got.Printers))
@@ -80,7 +80,7 @@ func TestApplyPrinterEdit_NewLANCodeReplacesStored(t *testing.T) {
 
 func TestApplyPrinterEdit_MatchesByNameWhenNoID(t *testing.T) {
 	old := editFixture()
-	got, idx, err := applyPrinterEdit(old, "Sherlock", printerEdit{IP: strp("192.168.1.60")}, notBusy)
+	got, idx, err := applyPrinterEdit(old, "Test Printer B", printerEdit{IP: strp("192.168.1.60")}, notBusy)
 	if err != nil {
 		t.Fatalf("err = %v, want nil", err)
 	}
@@ -109,7 +109,7 @@ func TestApplyPrinterEdit_RenameRecordsPreviousName(t *testing.T) {
 	if got.Printers[0].Name != "Hercule" {
 		t.Fatalf("Name = %q, want Hercule", got.Printers[0].Name)
 	}
-	want := []string{"Monsieur"}
+	want := []string{"Test Printer A"}
 	if len(got.Printers[0].PreviousNames) != len(want) {
 		t.Fatalf("PreviousNames = %v, want %v", got.Printers[0].PreviousNames, want)
 	}
@@ -122,7 +122,7 @@ func TestApplyPrinterEdit_RenameRecordsPreviousName(t *testing.T) {
 
 func TestApplyPrinterEdit_DuplicateNameRejected(t *testing.T) {
 	old := editFixture()
-	_, _, err := applyPrinterEdit(old, "a", printerEdit{Name: strp("sherlock")}, notBusy)
+	_, _, err := applyPrinterEdit(old, "a", printerEdit{Name: strp("test printer b")}, notBusy)
 	if !errors.Is(err, errDuplicatePrinterName) {
 		t.Fatalf("err = %v, want errDuplicatePrinterName", err)
 	}
@@ -132,8 +132,8 @@ func TestApplyPrinterEdit_DuplicateNameRejected(t *testing.T) {
 // another printer used to have would mix the two printers' prints together.
 func TestApplyPrinterEdit_OtherPrintersOldNameRejected(t *testing.T) {
 	old := editFixture()
-	old.Printers[1].PreviousNames = []string{"Watson"}
-	_, _, err := applyPrinterEdit(old, "a", printerEdit{Name: strp(" watson ")}, notBusy)
+	old.Printers[1].PreviousNames = []string{"Test Printer C"}
+	_, _, err := applyPrinterEdit(old, "a", printerEdit{Name: strp(" test printer c ")}, notBusy)
 	if !errors.Is(err, errDuplicatePrinterName) {
 		t.Fatalf("err = %v, want errDuplicatePrinterName", err)
 	}
@@ -154,12 +154,12 @@ func TestApplyPrinterEdit_OwnOldNameAllowed(t *testing.T) {
 
 func TestApplyPrinterEdit_CaseOnlyRenameAllowed(t *testing.T) {
 	old := editFixture()
-	got, _, err := applyPrinterEdit(old, "a", printerEdit{Name: strp("MONSIEUR")}, notBusy)
+	got, _, err := applyPrinterEdit(old, "a", printerEdit{Name: strp("TEST PRINTER A")}, notBusy)
 	if err != nil {
 		t.Fatalf("err = %v, want nil", err)
 	}
-	if got.Printers[0].Name != "MONSIEUR" {
-		t.Fatalf("Name = %q, want MONSIEUR", got.Printers[0].Name)
+	if got.Printers[0].Name != "TEST PRINTER A" {
+		t.Fatalf("Name = %q, want TEST PRINTER A", got.Printers[0].Name)
 	}
 }
 
@@ -173,7 +173,7 @@ func TestApplyPrinterEdit_BlankNameRejected(t *testing.T) {
 
 func TestApplyPrinterEdit_RenameWhilePrintingRejected(t *testing.T) {
 	old := editFixture()
-	busy := func(name string) bool { return name == "Monsieur" }
+	busy := func(name string) bool { return name == "Test Printer A" }
 
 	_, _, err := applyPrinterEdit(old, "a", printerEdit{Name: strp("Hercule")}, busy)
 	if !errors.Is(err, errRenameWhilePrinting) {
@@ -185,7 +185,7 @@ func TestApplyPrinterEdit_RenameWhilePrintingRejected(t *testing.T) {
 		t.Fatalf("err = %v, want nil (IP change allowed during print)", err)
 	}
 
-	_, _, err = applyPrinterEdit(old, "a", printerEdit{Name: strp("Monsieur")}, busy)
+	_, _, err = applyPrinterEdit(old, "a", printerEdit{Name: strp("Test Printer A")}, busy)
 	if err != nil {
 		t.Fatalf("err = %v, want nil (same name is not a rename)", err)
 	}
@@ -355,7 +355,7 @@ func TestHandlePrinterByName_PUTDuplicateNameIs409(t *testing.T) {
 		configMutex.Unlock()
 	})
 
-	req := httptest.NewRequest("PUT", "/api/printers/a", strings.NewReader(`{"name":"Sherlock"}`))
+	req := httptest.NewRequest("PUT", "/api/printers/a", strings.NewReader(`{"name":"Test Printer B"}`))
 	rec := httptest.NewRecorder()
 	handlePrinterByName(rec, req)
 
@@ -365,8 +365,8 @@ func TestHandlePrinterByName_PUTDuplicateNameIs409(t *testing.T) {
 	configMutex.RLock()
 	name := configStore.Printers[0].Name
 	configMutex.RUnlock()
-	if name != "Monsieur" {
-		t.Fatalf("Name = %q, want Monsieur", name)
+	if name != "Test Printer A" {
+		t.Fatalf("Name = %q, want Test Printer A", name)
 	}
 }
 

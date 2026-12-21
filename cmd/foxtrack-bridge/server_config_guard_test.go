@@ -15,8 +15,8 @@ import (
 
 func twoPrinters() []config.Printer {
 	return []config.Printer{
-		{Name: "Monsieur", IP: "192.168.87.22", Serial: "01P00C580801716", LANCode: "81f1aafd"},
-		{Name: "Sherlock", IP: "192.168.87.24", Serial: "01P00C580800360", LANCode: "f849c383"},
+		{Name: "Test Printer A", IP: "192.0.2.22", Serial: "01P00TEST0000A1", LANCode: "12345678"},
+		{Name: "Test Printer B", IP: "192.0.2.24", Serial: "01P00TEST0000B2", LANCode: "23456789"},
 	}
 }
 
@@ -97,12 +97,12 @@ func TestResolveConfigUpdate_EmptyPrintersOKWhenExistingEmpty(t *testing.T) {
 // Backward compat: old-shape payload with a non-empty array replaces as before.
 func TestResolveConfigUpdate_NonEmptyReplaceBackwardCompat(t *testing.T) {
 	old := &config.Config{Printers: twoPrinters()}
-	got, err := resolveConfigUpdate(old, []byte(`{"printers":[{"name":"Watson","ip":"192.168.87.26","serial":"01P00C591701791","lan_code":"f065d489"}]}`))
+	got, err := resolveConfigUpdate(old, []byte(`{"printers":[{"name":"Test Printer C","ip":"192.0.2.26","serial":"01P00TEST0000C3","lan_code":"34567890"}]}`))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(got.Printers) != 1 || got.Printers[0].Name != "Watson" {
-		t.Fatalf("printers = %+v, want single Watson", got.Printers)
+	if len(got.Printers) != 1 || got.Printers[0].Name != "Test Printer C" {
+		t.Fatalf("printers = %+v, want single Test Printer C", got.Printers)
 	}
 }
 
@@ -116,7 +116,7 @@ func TestResolveConfigUpdate_PreservesSecretsOnPartial(t *testing.T) {
 	if got.APIKey != "stored" {
 		t.Errorf("api_key = %q, want stored (blank keeps existing)", got.APIKey)
 	}
-	if len(got.Printers) != 2 || got.Printers[0].LANCode != "81f1aafd" {
+	if len(got.Printers) != 2 || got.Printers[0].LANCode != "12345678" {
 		t.Errorf("printer secrets not preserved: %+v", got.Printers)
 	}
 }
@@ -295,10 +295,10 @@ func TestResolveConfigUpdate_FullReplaceRejectsNewlyIntroducedDuplicateName(t *t
 // the name on disk.
 func TestApplyStoredSecrets_SurvivesRename(t *testing.T) {
 	old := &config.Config{Printers: []config.Printer{
-		{ID: "printer-1", Name: "Monsieur", IP: "192.168.87.22", Serial: "01P00C580801716", LANCode: "81f1aafd"},
+		{ID: "printer-1", Name: "Test Printer A", IP: "192.0.2.22", Serial: "01P00TEST0000A1", LANCode: "12345678"},
 	}}
 	got, err := resolveConfigUpdate(old, []byte(`{"printers":[
-		{"id":"printer-1","name":"Monsieur Renamed","ip":"192.168.87.22","serial":"01P00C580801716"}
+		{"id":"printer-1","name":"Test Printer A Renamed","ip":"192.0.2.22","serial":"01P00TEST0000A1"}
 	]}`))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -306,10 +306,10 @@ func TestApplyStoredSecrets_SurvivesRename(t *testing.T) {
 	if len(got.Printers) != 1 {
 		t.Fatalf("printers = %d, want 1", len(got.Printers))
 	}
-	if got.Printers[0].Name != "Monsieur Renamed" {
+	if got.Printers[0].Name != "Test Printer A Renamed" {
 		t.Fatalf("Name = %q, want the renamed value", got.Printers[0].Name)
 	}
-	if got.Printers[0].LANCode != "81f1aafd" {
+	if got.Printers[0].LANCode != "12345678" {
 		t.Fatalf("LANCode = %q, want the stored secret to survive the rename", got.Printers[0].LANCode)
 	}
 	if got.Printers[0].ID != "printer-1" {
@@ -356,11 +356,11 @@ func TestHandlePrinters_POST_AssignsID(t *testing.T) {
 // don't have one yet.
 func TestResolveConfigUpdate_FullReplaceAssignsMissingIDsOnly(t *testing.T) {
 	old := &config.Config{Printers: []config.Printer{
-		{ID: "existing-id", Name: "Monsieur", IP: "192.168.87.22", Serial: "01P00C580801716", LANCode: "81f1aafd"},
+		{ID: "existing-id", Name: "Test Printer A", IP: "192.0.2.22", Serial: "01P00TEST0000A1", LANCode: "12345678"},
 	}}
 	got, err := resolveConfigUpdate(old, []byte(`{"printers":[
-		{"id":"existing-id","name":"Monsieur","ip":"192.168.87.22","serial":"01P00C580801716","lan_code":"81f1aafd"},
-		{"name":"Watson","moonraker_url":"http://127.0.0.1:1/"}
+		{"id":"existing-id","name":"Test Printer A","ip":"192.0.2.22","serial":"01P00TEST0000A1","lan_code":"12345678"},
+		{"name":"Test Printer C","moonraker_url":"http://127.0.0.1:1/"}
 	]}`))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

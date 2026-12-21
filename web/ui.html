@@ -4762,7 +4762,7 @@ function alarmsInnerHTML(alarms, expanded, enc) {
         // code is shown once: not again when the text already holds it.
         const code = a.message && a.code && !a.message.includes(a.code) ? ' <span class="font-mono text-[11px] text-text-2">' + escHtml(a.code) + '</span>' : '';
         const link = a.source === 'hms' && a.code
-            ? ' <a href="' + BAMBU_HMS_WIKI + encodeURIComponent(a.code) + '" target="_blank" rel="noopener" class="tap-44 text-link hover:underline underline-offset-4">What it means</a>'
+            ? ' <a href="' + BAMBU_HMS_WIKI + encodeURIComponent(a.code) + '" target="_blank" rel="noopener" class="text-link hover:underline underline-offset-4">What it means</a>'
             : '';
         return '<p class="wrap-any text-[11px] ' + (serious ? 'text-danger' : 'text-text-2') + '" title="' + escHtml(a.code || '') + '"><i class="fas fa-triangle-exclamation mr-1"></i>' + escHtml(text) + code + link + '</p>';
     }).join('') + (alarms.length > 3
