@@ -43,6 +43,7 @@ section is empty and renames it to the new version.
 - Kept print history across restarts, and listed config backups in Settings.
 - Made timelapse files private to the Bridge user.
 - Changed GET /api/history without parameters to return the newest 100 records, newest first.
+- Gave the no-password notice space above it and a way to dismiss it, widened the selected sidebar button, linked FoxTrack from the welcome screen, and dropped the lone step number there.
 
 ## v2.6.6 - 2026-11-24
 

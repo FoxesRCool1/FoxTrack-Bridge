@@ -102,8 +102,8 @@
         /* Rail: 32px icon buttons, muted; hover is the panel fill; the active
            view takes the accent (the collapsed-sidebar rule in the web app). */
         .nav-btn { width: 2rem; height: 2rem; border-radius: var(--radius); display: flex; align-items: center; justify-content: center; color: var(--text-2); font-size: 1rem; border: 0; background: transparent; cursor: pointer; }
-        .nav-btn.has-label { width: 100%; height: auto; flex-direction: column; gap: .125rem; padding: .375rem 0; }
-        .nav-lab { font-size: .6875rem; line-height: 1; }
+        .nav-btn.has-label { width: 100%; height: auto; flex-direction: column; gap: .125rem; padding: .5rem 0; }
+        .nav-lab { font-size: .6875rem; line-height: 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .nav-btn:hover { background: var(--panel); color: var(--text); }
         .nav-btn.active, .nav-btn.log-open { background: var(--panel); color: var(--accent); }
 
@@ -243,6 +243,7 @@
         /* A closed panel is fully hidden after it has slid away, so no sliver of it
            can show at the screen edge (a rounding gap, a page that does not scroll). */
         #logPanel { left: 3.5rem; right: 0; transition: transform 250ms cubic-bezier(0.4,0,0.2,1), visibility 0s linear 250ms; }
+        @media (min-width: 640px) { #logPanel { left: 5rem; } }
         #assistantPanel { transition: transform 250ms cubic-bezier(0.4,0,0.2,1), visibility 0s linear 250ms; }
         #logPanel.translate-y-full, #assistantPanel.translate-x-full { visibility: hidden; }
         #logPanel:not(.translate-y-full), #assistantPanel:not(.translate-x-full) { transition-delay: 0s; }
@@ -655,12 +656,12 @@
 </div>
 
 <!-- Sidebar rail -->
-<aside class="fixed left-0 top-0 h-full w-14 bg-bg border-r border-border flex flex-col items-center pt-3 pb-4 z-30">
+<aside class="fixed left-0 top-0 h-full w-14 sm:w-20 bg-bg border-r border-border flex flex-col items-center pt-3 pb-4 z-30">
     <a href="/" class="tap-44 mb-4 flex items-center justify-center w-10 h-10" title="FoxTrack Bridge">
         <img src="/logo-light.png" alt="FoxTrack" class="logo-light w-7 h-7">
         <img src="/logo-dark.png" alt="" class="logo-dark w-7 h-7">
     </a>
-    <div class="flex flex-col items-center gap-1 w-full px-2">
+    <div class="flex flex-col items-center gap-1 w-full px-1">
         <button onclick="showView('printers')" id="nav-printers" class="nav-btn has-label active" title="Printers" aria-label="Printers">
             <i class="fas fa-print"></i><span class="nav-lab">Printers</span>
         </button>
@@ -672,7 +673,7 @@
         </button>
     </div>
     <div class="flex-1"></div>
-    <div class="flex flex-col items-center gap-1 w-full px-2">
+    <div class="flex flex-col items-center gap-1 w-full px-1">
         <button onclick="toggleLogPanel()" id="logBtn" class="nav-btn has-label" title="Bridge log" aria-label="Bridge log">
             <i class="fas fa-terminal"></i><span class="nav-lab">Log</span>
         </button>
@@ -680,7 +681,7 @@
 </aside>
 
 <!-- Main -->
-<div class="ml-14 min-h-screen flex flex-col">
+<div class="ml-14 sm:ml-20 min-h-screen flex flex-col">
 
     <!-- Top bar -->
     <header class="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-bg px-4">
@@ -776,14 +777,15 @@
         </div>
     </div>
     <p id="cloudNotice" class="hidden px-5 pb-3 text-xs text-warning"></p>
-    <!-- No dashboard password: anyone on the network can control the printers. Stays until a password is set. -->
-    <div id="noPasswordBanner" class="hidden px-5 pb-3" role="status">
+    <!-- No dashboard password: anyone on the network can control the printers. Stays until a password is set or it is dismissed. -->
+    <div id="noPasswordBanner" class="hidden px-5 pt-3 pb-3" role="status">
         <div class="rounded-lg border border-border bg-panel px-4 py-3 flex flex-col gap-3 sm:flex-row sm:items-center">
             <div class="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
                 <i class="fas fa-triangle-exclamation text-warning shrink-0"></i>
                 <p class="min-w-0 flex-1 text-sm">Anyone on your network can control your printers.</p>
             </div>
             <button type="button" class="btn-outline shrink-0 self-start sm:self-auto" onclick="showView('settings', { noTransition: true }); showSettingsTab('security')">Set a password</button>
+            <button type="button" class="btn-icon shrink-0" onclick="dismissPasswordBanner()" aria-label="Dismiss" title="Dismiss"><i class="fas fa-times"></i></button>
         </div>
     </div>
 
@@ -1761,6 +1763,7 @@ function statusMeta(status, plug) {
 // stored choice before first paint; this only drives the toggle button.
 
 const THEME_KEY = 'foxtrack.theme';
+const PASSWORD_BANNER_DISMISSED_KEY = 'foxtrack.bridge.passwordBannerDismissed'; // '1' once the no-password notice is closed
 
 function currentTheme() {
     return document.documentElement.getAttribute('data-theme') === 'ink' ? 'ink' : 'paper';
@@ -2207,15 +2210,29 @@ async function loadConfig() {
     checkPasswordBanner();
 }
 
-// Shows the no-password warning until a dashboard password is set.
+// Shows the no-password warning until a dashboard password is set or it is dismissed.
 async function checkPasswordBanner() {
     const el = document.getElementById('noPasswordBanner');
     if (!el) return;
     try {
         const r = await fetch('/api/auth/status');
         const st = await r.json();
-        el.classList.toggle('hidden', !!(st && st.password_set));
+        const passwordSet = !!(st && st.password_set);
+        if (passwordSet) {
+            try { localStorage.removeItem(PASSWORD_BANNER_DISMISSED_KEY); } catch (_) {}
+        }
+        el.classList.toggle('hidden', passwordSet || passwordBannerDismissed());
     } catch (_) { /* leave it as it was */ }
+}
+
+function passwordBannerDismissed() {
+    try { return localStorage.getItem(PASSWORD_BANNER_DISMISSED_KEY) === '1'; } catch (_) { return false; }
+}
+
+function dismissPasswordBanner() {
+    try { localStorage.setItem(PASSWORD_BANNER_DISMISSED_KEY, '1'); } catch (_) {}
+    const el = document.getElementById('noPasswordBanner');
+    if (el) el.classList.add('hidden');
 }
 
 async function retryLoadConfig() {
@@ -2806,6 +2823,7 @@ const WELCOME_HTML =
     // The question first: the steps are ordered by the answer.
     + '<li id="wAsk" class="rounded-lg border border-border bg-panel p-4 sm:p-5">'
     + '<h3 class="font-heading text-xl font-medium leading-tight">Do you use FoxTrack?</h3>'
+    + '<p class="mt-1 text-sm"><a href="https://foxtrack.studio" target="_blank" rel="noopener" class="text-link hover:underline underline-offset-4">What is FoxTrack?</a></p>'
     + '<div class="mt-4 flex flex-wrap items-center gap-2">'
     + '<button type="button" onclick="answerUsesFoxTrack(\'yes\')" class="btn-primary">Yes, link FoxTrack</button>'
     + '<button type="button" onclick="answerUsesFoxTrack(\'no\')" class="btn-outline">No, only this dashboard</button>'
@@ -2815,8 +2833,8 @@ const WELCOME_HTML =
     // Step 1: find printers
     + '<li id="wStepPrinters" class="rounded-lg border border-border bg-panel p-4 sm:p-5">'
     + '<div class="flex items-center gap-3">'
-    + '<span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border text-xs tabular-nums text-text-2" aria-hidden="true">1</span>'
-    + '<h3 class="font-heading text-xl font-medium leading-tight"><span class="sr-only">Step 1: </span>Find your printers</h3>'
+    + '<span class="hidden flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border text-xs tabular-nums text-text-2" aria-hidden="true"></span>'
+    + '<h3 class="font-heading text-xl font-medium leading-tight"><span class="sr-only"></span>Find your printers</h3>'
     + '</div>'
     + '<div class="mt-4">'
     + '<p id="wScanStatus" class="flex items-center gap-2 text-sm text-text-2" role="status" aria-live="polite"></p>'
@@ -2913,9 +2931,12 @@ function renderWelcomeOrder() {
     const ftPill = document.getElementById('wFtPill');
     if (ftPill && !ftPill.querySelector('i')) ftPill.textContent = ftFirst ? '1' : '2';
     const printPill = printers.querySelector('[aria-hidden="true"]');
-    if (printPill) printPill.textContent = ftFirst ? '2' : '1';
+    if (printPill) {
+        printPill.classList.toggle('hidden', !ftFirst);
+        printPill.textContent = ftFirst ? '2' : '';
+    }
     const sr = printers.querySelector('h3 .sr-only');
-    if (sr) sr.textContent = ftFirst ? 'Step 2: ' : 'Step 1: ';
+    if (sr) sr.textContent = ftFirst ? 'Step 2: ' : '';
     const ftSr = ft.querySelector('h3 .sr-only');
     if (ftSr) ftSr.textContent = ftFirst ? 'Step 1: ' : 'Step 2: ';
 }
@@ -4153,13 +4174,15 @@ function queueBlockHtml(printer, live) {
     const head = items[0];
     const more = items.length - 1;
     return '<div class="queue-block mt-2 border border-border rounded-md px-3 py-2">'
-        + '<div class="flex items-center gap-1.5">'
+        + '<div class="flex flex-wrap items-center gap-x-1.5 gap-y-1">'
         + '<i class="fas fa-clock shrink-0 text-text-2"></i>'
         + '<span class="text-[11px] text-text-2 shrink-0">Up next</span>'
-        + '<span class="flex-1 min-w-0 truncate text-[11px]" title="' + escHtml(head.file_name) + '">' + escHtml(head.file_name) + '</span>'
-        + (more > 0 ? '<span class="text-[11px] text-text-2 shrink-0">' + fill('+{0} more', more) + '</span>' : '')
+        + '<span class="ml-auto flex shrink-0 items-center gap-1.5">'
+        + (more > 0 ? '<span class="text-[11px] text-text-2 whitespace-nowrap">' + fill('+{0} more', more) + '</span>' : '')
         + '<button type="button" onclick="queueToggleExpanded(\'' + enc + '\')" class="btn-ghost btn-xs" aria-label="' + (expanded ? 'Hide queue' : 'Show queue') + '" aria-expanded="' + (expanded ? 'true' : 'false') + '"><i class="fas ' + (expanded ? 'fa-chevron-up' : 'fa-chevron-down') + '"></i></button>'
+        + '</span>'
         + '</div>'
+        + '<div class="queue-name wrap-any text-[11px] mt-1" title="' + escHtml(head.file_name) + '">' + escHtml(head.file_name) + '</div>'
         + (expanded
             ? '<div class="queue-list mt-2 space-y-1">' + items.map((it, i) => queueRowHtml(enc, it, i, items.length)).join('') + '</div>'
             : '')
