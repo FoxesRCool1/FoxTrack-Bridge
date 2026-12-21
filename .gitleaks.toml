@@ -10,4 +10,5 @@ regexes = [
   '''^0123456789abcdef$''',
   '''^sk-abcdef123456$''',
   '''^abcdefgh12345678$''',
+  '''^vpkey-abcdef123456$''',
 ]
